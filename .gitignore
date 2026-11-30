@@ -17,7 +17,6 @@ ota-root/
 /otatest/
 /qtest/
 /tmp-*/
-*_test.go
 # ---- Go ----
 *.exe
 *.exe~
