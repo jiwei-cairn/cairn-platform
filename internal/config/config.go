@@ -13,6 +13,7 @@ import (
 	"sync"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
+	"github.com/jiwei-cairn/cairn-platform/internal/trust"
 )
 
 // App 平台配置根节点。
@@ -177,10 +178,12 @@ func rootJoin(head string, parts ...string) string {
 // OTA 远程升级（Pull 模式，静态文件托管，decisions.md B1-B8）。
 // 服务器目录规范见 docs/upgrade/ota-server.md。
 type OTA struct {
-	ServerURL  string `json:"serverUrl"`          // 服务器基址，如 http://192.168.1.10:8090；空 = 未启用远程服务器（出厂默认）
-	TimeoutSec int    `json:"timeoutSec"`         // 拉清单/下载超时（5–120s）
-	Username   string `json:"username,omitempty"` // hub 业务账户。升级和发布使用，市场不使用
-	Password   string `json:"password,omitempty"` // 与 Username 成对。留在本机设置里
+	ServerURL        string `json:"serverUrl"`                  // 服务器基址，如 http://192.168.1.10:8090；空 = 未启用远程服务器（出厂默认）
+	TimeoutSec       int    `json:"timeoutSec"`                 // 拉清单/下载超时（5–120s）
+	Username         string `json:"username,omitempty"`         // hub 业务账户。升级和发布使用，市场不使用
+	Password         string `json:"password,omitempty"`         // 与 Username 成对。留在本机设置里
+	ContentKeyID     string `json:"contentKeyId,omitempty"`     // 内容公钥编号，随业务账户由 hub 管理员交付
+	ContentPublicKey string `json:"contentPublicKey,omitempty"` // 内容公钥（base64）。核验远程包签名的唯一信任锚
 }
 
 // Web 平台 Web 服务。
@@ -246,6 +249,16 @@ func Validate(app App) []Issue {
 	passSet := app.OTA.Password != ""
 	if userSet != passSet {
 		add("ota.username", "用户名和口令需要一起填写")
+	}
+	keyIDSet := strings.TrimSpace(app.OTA.ContentKeyID) != ""
+	keySet := strings.TrimSpace(app.OTA.ContentPublicKey) != ""
+	if keyIDSet != keySet {
+		add("ota.contentKeyId", "钥匙编号和内容公钥需要一起填写")
+	}
+	if keySet {
+		if _, err := trust.DecodePublicKey(strings.TrimSpace(app.OTA.ContentPublicKey)); err != nil {
+			add("ota.contentPublicKey", "内容公钥格式无效（应为 hub 交付的 base64 公钥原文）")
+		}
 	}
 	rangeIssue("ota.timeoutSec", app.OTA.TimeoutSec >= 5 && app.OTA.TimeoutSec <= 120, "OTA 超时需在 5–120 秒")
 	rangeIssue("web.port", app.Web.Port >= 1 && app.Web.Port <= 65535, "端口需在 1–65535 之间")

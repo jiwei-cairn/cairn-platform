@@ -1,7 +1,7 @@
 # `.cairnpkg` 包格式规范
 
 > 版本：schema 1
-> 状态：**已定稿，待实现**
+> 状态：**已实现**（包格式与验签见 §4 / §6；签名策略见 decisions.md §12）
 > 相关文档：[decisions.md](./decisions.md) · [ota-server.md](./ota-server.md)
 
 ---
@@ -177,27 +177,22 @@
   "minPlatformVersion": "0.4.0",
   // 低于此平台版本时拒绝安装
 
-  // ═══════════ 签名（预留，本轮恒为 null）═══════════
-  "signature": null
-  // 本轮不实现签名，字段保留以便未来启用时不破坏兼容。
-  //
-  // 未来启用时的结构：
-  //   "signature": {
-  //     "algo": "ed25519",
-  //     "keyId": "release-2026",
-  //     "sig": "base64..."
-  //   }
-  //
-  // 若未来需要多签（密钥轮换的双签过渡期），允许为数组：
+  // ═══════════ 签名（内容签名，hub 发布时自动签署）═══════════
+  "signature": {
+    "algo": "ed25519",
+    "keyId": "content-xxxxxxxx",
+    "sig": "base64..."
+  }
+  // 结构：单条签名对象；密钥轮换的双签过渡期允许为数组：
   //   "signature": [
-  //     { "algo":"ed25519", "keyId":"dev-2026",     "sig":"..." },
-  //     { "algo":"ed25519", "keyId":"release-2026", "sig":"..." }
+  //     { "algo":"ed25519", "keyId":"content-old", "sig":"..." },
+  //     { "algo":"ed25519", "keyId":"content-new", "sig":"..." }
   //   ]
   //
-  // 解析规则（本轮）：
-  //   字段缺失 或 值为 null → 跳过验签，视为合法
-  //   字段非 null         → 本轮平台明确拒绝（「本版本不支持签名包」）
-  //                         这样未来启用时不会出现「旧平台静默接受未验签包」
+  // 验签规则（按安装来源，见 §6）：
+  //   远程（OTA / 市场）：字段缺失或 null → 拒绝安装
+  //   本地包：字段缺失或 null → 放行（自研 / 第三方包）
+  //   带签名：一律须命中设置中导入的内容公钥并通过 ed25519 验证
 }
 ```
 
@@ -225,11 +220,19 @@
 
 ## 6. 验签与校验流程
 
-### 本轮（无签名）
-
 ```
 1. 打开包 → 读第一条目 manifest.json
 2. 解析 JSON → 校验字段（schema/name/version/os/arch/entrypoint/files 完整性）
+2.5 内容验签（按安装来源）：
+      远程（OTA / 市场）且无签名 → 拒绝
+      本地包且无签名 → 放行
+      带签名：
+        a. 取出 signature，从 manifest 中剔除该字段
+        b. 顶层键名字母序重新序列化为紧凑 JSON → 待验签字节
+           （已发布包兼容旧口径：signature 置 null、嵌套键名递归排序）
+        c. 用 keyId 在设置导入的内容公钥中查公钥
+        d. ed25519.Verify(公钥, 待验签字节, sig)
+        e. 通过则继续；未导入公钥或验证失败则拒绝
 3. 校验 §3 的 Z1–Z6 约束
 4. 校验 os / arch 与本机匹配
 5. 校验 version 符合语义化正则
@@ -238,17 +241,8 @@
 8. 通过 → 进入部署流水线
 ```
 
-### 未来（有签名时，仅供参考）
-
-```
-在第 2 步后插入：
-  2.5 若 signature 非 null：
-        a. 取出 signature，从 manifest 中剔除该字段
-        b. 按键名字母序重新序列化为紧凑 JSON → 待验签字节
-        c. 用 keyId 在 TrustedKeys 中查公钥
-        d. ed25519.Verify(公钥, 待验签字节, sig)
-        e. 通过则继续；失败则拒绝
-```
+内容公钥的来源：hub 管理员创建业务账户时随口令一次性交付，客户导入平台
+「设置 → 业务账户与内容公钥」；市场用户从官方公示获取。不从下载服务器动态取公钥。
 
 **为什么签 manifest 而非整包**：ZIP 的元数据（时间戳、压缩级别、条目顺序）在不同机器上不同，签整包会导致「同一份内容打出的包验签失败」。签 manifest 后，文件完整性由 `files[].sha256` 保证，形成「签名保护清单，清单保护文件」的信任链。
 
@@ -344,5 +338,6 @@ cairn-pack build \
 | `PKG_PATH_TRAVERSAL` | 条目路径含 `..` 或绝对路径 |
 | `PKG_SYMLINK_REJECTED` | 包内含符号链接 |
 | `PKG_SIZE_EXCEEDED` | 超出 totalSizeBytes（zip bomb 防护） |
-| `PKG_SIGNATURE_UNSUPPORTED` | 包带签名但本版本不支持 |
+| `PKG_SIGNATURE_REQUIRED` | 远程包（OTA / 市场）不带内容签名 |
+| `PKG_SIGNATURE_INVALID` | 签名验证失败，或未导入内容公钥 |
 | `PKG_PLATFORM_VERSION_TOO_LOW` | 低于 minPlatformVersion |

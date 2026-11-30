@@ -5,7 +5,7 @@
 //  2. uploadToHub：multipart 上传到 {ota.serverUrl}/publish，带上业务账户；
 //  3. 返回 hub 的落位结果（sha256 / canonical / idempotent）。
 //
-// hub 默认校验业务账户。未填写用户名和口令时，只有 hub 以 -anon-publish 启动才能发布。
+// hub 默认校验业务账户。未填写用户名和口令时，只有 hub.yaml 的 anonPublish 为 true 才能发布。
 package api
 
 import (
@@ -70,7 +70,7 @@ func probeHub(base string, cred hubCred) error {
 			health.APIVersion, hubAPIVersion)
 	}
 	if health.Anonymous != nil && !*health.Anonymous && !cred.configured() {
-		return fmt.Errorf("服务端要求业务账户。请在设置 → 远程升级服务器中填写用户名和口令")
+		return fmt.Errorf("服务端要求业务账户。请在设置 → 业务账户与内容公钥中填写用户名和口令")
 	}
 	return nil
 }

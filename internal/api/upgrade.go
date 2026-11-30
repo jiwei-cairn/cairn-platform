@@ -431,7 +431,7 @@ func (s *Server) UpgradeApply(w http.ResponseWriter, r *http.Request) {
 	} else {
 		cred = hubCredFrom(cfg.OTA)
 		if !cred.configured() {
-			fail(w, http.StatusConflict, "请在设置 → 远程升级服务器中填写用户名和口令")
+			fail(w, http.StatusConflict, "请在设置 → 业务账户与内容公钥中填写用户名和口令")
 			return
 		}
 	}

@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>积微 Cairn 微服务管理平台</title>
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/css/bootstrap.min.css" rel="stylesheet">
-  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+  <link href="vendor/bootstrap.min.css" rel="stylesheet">
+  <link href="vendor/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet">
   <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -67,9 +67,20 @@
           <span class="ms-auto small text-muted"><i class="bi bi-shield-lock me-1"></i>平台自守护：<span id="dash-platform-daemon">—</span> · 只读，不参与纳管监管</span>
         </div>
 
+        <div class="data-panel mt-3 d-none" id="dash-onboard">
+          <div class="panel-title"><i class="bi bi-signpost" style="color:var(--primary)"></i>这台机器上还没有纳管服务</div>
+          <p class="mb-3" id="dash-onboard-text">先连上 Hub，再从市场安装，或在管理页上传本地包。</p>
+          <div class="d-flex gap-2 flex-wrap">
+            <button class="btn btn-primary btn-sm" id="dash-onboard-primary" type="button" onclick="dashOnboardPrimary()">去设置</button>
+            <button class="btn btn-outline-primary btn-sm" type="button" onclick="switchSection('market')">打开市场</button>
+            <button class="btn btn-outline-secondary btn-sm" type="button" onclick="switchSection('service')">去管理页</button>
+          </div>
+        </div>
+        <div class="info-banner mt-3 d-none" id="dash-stopped-banner" role="status">服务已经装上，但还没运行。到管理页点启动。</div>
+
         <!-- 系统运行指标：左列两张卡（整机运行时长 / 网络流量）+ 右列使用率指标面板
              （实时值 + 进度条；趋势曲线已随「指标不落库」决策移除）。 -->
-        <div class="host-metrics mt-3">
+        <div class="host-metrics mt-3" id="dash-host">
           <div class="host-metrics-aside">
             <div class="host-side-card">
               <div class="host-side-head"><i class="bi bi-clock-history"></i><span>系统运行时长</span></div>
@@ -108,7 +119,7 @@
         </div>
 
         <!-- 统计卡行（可点击：筛选下方服务运行状态表） -->
-        <div class="row g-3 mt-3">
+        <div class="row g-3 mt-3" id="dash-summary">
           <div class="col-6 col-lg-3">
             <div class="summary-card summary-card-click" id="dash-card-total" onclick="setDashFilter('all')" role="button" title="点击查看全部服务运行状态">
               <div class="val" id="dash-total-count">—</div>
@@ -136,7 +147,7 @@
         </div>
 
         <!-- 服务运行状态表（点击统计卡联动筛选；原「运行」页功能合并至此，只读） -->
-        <div class="data-panel mt-3">
+        <div class="data-panel mt-3" id="dash-services-panel">
           <div class="filter-bar mb-3">
             <div class="chip-row" id="dash-filter-chips"></div>
             <span class="ms-auto small" style="color:var(--muted-color)" id="dash-visible-info"></span>
@@ -159,9 +170,8 @@
       <section id="section-service" class="app-section d-none">
         <div class="section-header">
           <h4><i class="bi bi-diagram-3 me-2" style="color:var(--primary)"></i>管理</h4>
-          <div class="sub">微服务运维：升级（OTA / OTG / LOCAL）· 卸载 · 配置，及纳管定义</div>
+          <div class="sub">启动、停止、升级和配置。卸载、导出、发布收在「更多」里。</div>
         </div>
-        <!-- 升级中心 · OTA 源状态（置顶展示；OTG U盘入口统一至各服务卡片升级按钮） -->
         <div class="data-panel mt-3" id="up-tftp-banner-wrap">
           <div class="panel-title"><i class="bi bi-cloud-arrow-down" style="color:var(--primary)"></i>升级中心 · OTA 源状态</div>
           <div class="info-banner mb-0" id="up-tftp-banner" role="status">OTA 源状态加载中…</div>
@@ -173,12 +183,50 @@
             <button class="btn btn-outline-primary" id="up-check-btn" onclick="checkUpdates()" title="从 OTA 服务端拉取 index.json 清单">
               <i class="bi bi-arrow-repeat me-1"></i>检查更新
             </button>
+            <button class="btn btn-outline-secondary" type="button" onclick="toggleSuiteCard()"><i class="bi bi-box-seam me-1"></i>发布套件</button>
             <button class="btn btn-primary" onclick="openServiceModal(0)"><i class="bi bi-plus-lg me-1"></i>新建服务</button>
           </div>
         </div>
 
         <!-- 升级任务全局横幅（进行中锁定入口，点击重开进度 Modal） -->
         <div class="info-banner mt-3 d-none cursor-pointer" id="up-task-banner" role="status" onclick="reopenUpgradeModal()"></div>
+
+        <div class="settings-card mt-3 d-none" id="suite-card">
+          <div class="settings-card-head"><i class="bi bi-box-seam"></i>
+            <div><div class="settings-card-title">发布产品套件</div><div class="settings-card-sub">从已装服务合成 .cairnproduct，上传到 Hub。市场里就能看到。</div></div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6 settings-field">
+              <label for="sp-name">套件名 <span class="text-danger">*</span></label>
+              <input type="text" class="form-control" id="sp-name" placeholder="smart-energy">
+              <div class="invalid-feedback">小写字母/数字/._-，最长 64</div>
+            </div>
+            <div class="col-3 settings-field">
+              <label for="sp-version">版本 <span class="text-danger">*</span></label>
+              <input type="text" class="form-control" id="sp-version" placeholder="1.0.0">
+              <div class="invalid-feedback">语义化版本（如 1.0.0）</div>
+            </div>
+            <div class="col-3 settings-field">
+              <label for="sp-display">展示名</label>
+              <input type="text" class="form-control" id="sp-display" placeholder="能源套件">
+            </div>
+          </div>
+          <div class="settings-field">
+            <label for="sp-desc">描述</label>
+            <input type="text" class="form-control" id="sp-desc" placeholder="面向场景的说明">
+          </div>
+          <div class="settings-field">
+            <label>勾选套件包含的服务（至少 2 个；版本取各服务当前版本）</label>
+            <div id="sp-services" class="d-flex flex-column gap-1" style="max-height:160px;overflow-y:auto;border:1px solid var(--border-color);border-radius:6px;padding:8px;">
+              <div class="text-muted small">加载中…</div>
+            </div>
+          </div>
+          <div class="d-flex align-items-center gap-2 mt-2">
+            <button class="btn btn-primary btn-sm" id="sp-publish" onclick="suitePublish()"><i class="bi bi-cloud-upload me-1"></i>发布套件</button>
+            <span class="small text-muted" id="sp-status"></span>
+          </div>
+          <div id="sp-result"></div>
+        </div>
 
         <div class="row g-3 mt-1" id="svc-cards"></div>
         <div id="svc-state"></div>
@@ -202,7 +250,7 @@
         <div class="section-header section-header-row">
           <div>
             <h4><i class="bi bi-shop me-2" style="color:var(--primary)"></i>市场</h4>
-            <div class="sub">微服务目录与产品套件 · 标签筛选 · 瀑布流展示</div>
+            <div class="sub">把软件装到这台机器。已安装的在管理页启停。</div>
           </div>
           <button class="btn btn-outline-secondary text-nowrap" id="market-refresh" type="button" onclick="refreshMarket(this)"><i class="bi bi-arrow-clockwise me-1"></i>刷新</button>
         </div>
@@ -216,6 +264,7 @@
         </div>
 
         <!-- 瀑布流卡片 -->
+        <div class="data-panel mt-3 d-none" id="suite-run"></div>
         <div class="market-grid mt-3" id="market-grid"></div>
         <div id="market-state"></div>
       </section>
@@ -286,7 +335,7 @@
 
           <div class="settings-card">
             <div class="settings-card-head"><i class="bi bi-hdd-network"></i>
-              <div><div class="settings-card-title">远程升级服务器</div><div class="settings-card-sub">市场公开访问；升级和发布使用 Hub 业务账户</div></div>
+              <div><div class="settings-card-title">远程升级服务器</div><div class="settings-card-sub">市场公开访问；远程升级从这里取清单和包</div></div>
             </div>
             <div class="settings-field">
               <label for="set-ota-server">服务器地址</label>
@@ -298,6 +347,12 @@
               <input type="number" class="form-control" id="set-ota-timeout" placeholder="30">
               <div class="invalid-feedback">超时需在 5–120 秒</div>
             </div>
+          </div>
+
+          <div class="settings-card">
+            <div class="settings-card-head"><i class="bi bi-key"></i>
+              <div><div class="settings-card-title">业务账户与内容公钥</div><div class="settings-card-sub">升级和发布使用 Hub 业务账户；公钥用于核验包签名</div></div>
+            </div>
             <div class="settings-field">
               <label for="set-ota-user">用户名</label>
               <input type="text" class="form-control" id="set-ota-user" placeholder="site-01" autocomplete="off">
@@ -306,51 +361,25 @@
             </div>
             <div class="settings-field">
               <label for="set-ota-password">口令</label>
-              <input type="password" class="form-control" id="set-ota-password" autocomplete="off">
-            </div>
-          </div>
-
-          <!-- ═══════════ 产品套件发布（P1-3：勾选已装服务 → 合成 .cairnproduct → 上传 hub） ═══════════ -->
-          <div class="settings-card" id="suite-card">
-            <div class="settings-card-head"><i class="bi bi-box-seam"></i>
-              <div><div class="settings-card-title">产品套件发布</div><div class="settings-card-sub">从已装服务编排套件，合成 .cairnproduct 上传服务端（市场可见）</div></div>
-            </div>
-            <div class="row g-2">
-              <div class="col-6 settings-field">
-                <label for="sp-name">套件名 <span class="text-danger">*</span></label>
-                <input type="text" class="form-control" id="sp-name" placeholder="smart-energy">
-                <div class="invalid-feedback">小写字母/数字/._-，最长 64</div>
-              </div>
-              <div class="col-3 settings-field">
-                <label for="sp-version">版本 <span class="text-danger">*</span></label>
-                <input type="text" class="form-control" id="sp-version" placeholder="1.0.0">
-                <div class="invalid-feedback">语义化版本（如 1.0.0）</div>
-              </div>
-              <div class="col-3 settings-field">
-                <label for="sp-display">展示名</label>
-                <input type="text" class="form-control" id="sp-display" placeholder="能源套件">
-              </div>
+              <input type="password" class="form-control" id="set-ota-password" autocomplete="new-password">
+              <div class="form-text">星号表示已保存的口令；点击输入框可重新输入，不改动则保持原值。</div>
             </div>
             <div class="settings-field">
-              <label for="sp-desc">描述</label>
-              <input type="text" class="form-control" id="sp-desc" placeholder="面向场景的说明">
+              <label for="set-ota-keyid">内容钥匙编号</label>
+              <input type="text" class="form-control" id="set-ota-keyid" placeholder="content-xxxxxxxx" autocomplete="off">
+              <div class="invalid-feedback">钥匙编号和内容公钥需要一起填写</div>
             </div>
             <div class="settings-field">
-              <label>勾选套件包含的服务（至少 2 个；版本取各服务当前版本）</label>
-              <div id="sp-services" class="d-flex flex-column gap-1" style="max-height:160px;overflow-y:auto;border:1px solid var(--border-color);border-radius:6px;padding:8px;">
-                <div class="text-muted small">加载中…</div>
-              </div>
+              <label for="set-ota-pubkey">内容公钥</label>
+              <input type="password" class="form-control" id="set-ota-pubkey" autocomplete="new-password">
+              <div class="invalid-feedback">内容公钥格式无效</div>
+              <div class="form-text">Hub 管理页创建账户时随口令一并交付；市场用户从官方公示获取。星号表示已保存的公钥，点击可重新输入；公钥不明文显示、不可复制。远程安装未导入公钥会被拒绝。</div>
             </div>
-            <div class="d-flex align-items-center gap-2 mt-2">
-              <button class="btn btn-primary btn-sm" id="sp-publish" onclick="suitePublish()"><i class="bi bi-cloud-upload me-1"></i>发布套件</button>
-              <span class="small text-muted" id="sp-status"></span>
-            </div>
-            <div id="sp-result"></div>
           </div>
 
           <div class="settings-card">
             <div class="settings-card-head"><i class="bi bi-globe"></i>
-              <div><div class="settings-card-title">Web 服务</div><div class="settings-card-sub">本管理页监听参数</div></div>
+              <div><div class="settings-card-title">Web 服务</div><div class="settings-card-sub">本机监听。监听地址和本机登录以后放在这里，现在没有登录。</div></div>
             </div>
             <div class="settings-field">
               <label for="set-web-port">监听端口 <span class="text-danger">*</span> <span class="badge badge-r d-none" id="set-web-restart-badge">重启生效</span></label>
@@ -619,15 +648,16 @@
       <div class="modal-body">
         <div class="d-flex align-items-center gap-2 flex-wrap mb-2">
           <span class="small" style="color:var(--muted-color)" id="cf-status">就绪</span>
+          <button class="btn btn-outline-primary btn-sm d-none" id="cf-reload" type="button" onclick="cfReload()">重新加载</button>
           <span class="ms-auto badge badge-r d-none" id="cf-dirty">未保存更改</span>
         </div>
         <div id="cf-state"></div>
         <textarea class="code-editor" id="cf-editor" spellcheck="false" oninput="onCfInput()" aria-label="配置文件编辑器"></textarea>
         <div class="info-banner mt-2">
           <i class="bi bi-info-circle me-2" style="color:var(--primary)"></i>
-          保存后服务将重启以加载新配置。若新配置有误导致服务无法启动，卡片会显示异常告警，届时可继续修改重试，或用下方「恢复」回到最后正常版本。
+          保存后服务会重启以加载新配置。只保留一份最后正常配置：下一次启动验证通过后，会用那次的配置覆盖这一份。
         </div>
-        <div class="form-section-divider mt-4"><span><i class="bi bi-clock-history me-1"></i>最后正常配置（服务启动验证通过时自动留存）</span></div>
+        <div class="form-section-divider mt-4"><span><i class="bi bi-clock-history me-1"></i>最后正常配置（只留一份，下次成功启动会覆盖）</span></div>
         <div class="table-responsive">
           <table class="table table-hover align-middle">
             <thead><tr><th>快照时间</th><th class="num-cell">字节数</th><th class="text-end">操作</th></tr></thead>
@@ -702,8 +732,8 @@
              参数以包内清单为准；参数覆盖能力随 P1 沟通后回归。 -->
         <div class="info-banner mb-0">
           <i class="bi bi-info-circle me-2" style="color:var(--primary)"></i>
-          点击安装后将从服务端下载安装包，经部署管线完成校验、落盘与建档（含依赖解析）。
-          运行参数与环境变量以<b>包内清单为准</b>，安装完成后可在服务详情中调整。
+          点击安装后将从服务端下载安装包，经部署管线完成校验、落盘与建档。
+          装好后不会自动启动，需要到管理页点启动。运行参数以包内清单为准。
         </div>
       </div>
       <div class="modal-footer">
@@ -714,7 +744,7 @@
   </div>
 </div>
 
-<!-- ═══════════ ⧉ upgrade-source-modal（升级来源选择：OTA / LOCAL；OTG 已随方案裁撤） ═══════════ -->
+<!-- 升级来源：远程清单或本地包。 -->
 <div class="modal fade" id="upgrade-source-modal" tabindex="-1" aria-hidden="true">
   <div class="modal-dialog modal-dialog-centered modal-lg">
     <div class="modal-content">
@@ -777,7 +807,7 @@
 <!-- Toast 容器（右上角） -->
 <div class="toast-container position-fixed top-0 end-0 p-3" id="toast-box" style="z-index:2100"></div>
 
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.2/dist/js/bootstrap.bundle.min.js"></script>
+<script src="vendor/bootstrap.bundle.min.js"></script>
 <!-- 加载顺序：constants → helpers → api → 各业务模块 → main（永远最后） -->
 <script src="js/constants.js"></script>
 <script src="js/helpers.js"></script>

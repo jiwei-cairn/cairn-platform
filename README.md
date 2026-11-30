@@ -189,7 +189,8 @@ cairn-platform/
 | 进程指标（CPU/内存） | `/proc/{pid}` 差分（statm RSS） | `GetProcessTimes` / `GetProcessMemoryInfo`（工作集） |
 | 版本切换 | `current` 软链原子切换 | 无软链特权：`current.txt` + DB `Active` 权威 |
 | 平台自守护 | systemd 单元（`Restart=always`） | **待实现**：SCM 服务封装未落地 |
-| U盘（OTG）升级 | 待实现（`/api/usb/status` 返回 501） | 待实现（同上，需盘符枚举替代挂载点监测） |
+
+> 平台自升级和 U 盘安装已取消，不再实现。失败的这一次部署仍会收回已换上的文件；换回更早版本要再上传那一版的包。
 
 > 进程内存口径差异：Linux 取 `/proc/{pid}/statm` 的 RSS（不含共享页），Windows 取 `WorkingSetSize`（含共享/文件映射页），同一负载下 Windows 读数通常偏大，跨平台横向比较时需注意。CPU 口径两侧一致（累计 CPU 时间差分）。
 
@@ -267,7 +268,7 @@ dist\cairn-windows-amd64\cairn.exe -addr :8090
 
 - **安装制**：所有微服务（自研 + 开源）经「市场 / 本地包 + manifest.json 说明文档」安装进入平台，落盘 `services/{os}/{arch}/{name}/{version}`；平台只管理由平台安装的服务
 - **监管**：fork/exec 父子模型 + 九态状态机 + 健康探针（L1 存活 / L2 HTTP·TCP）+ 依赖拓扑编排，supervisor 引擎负责；平台崩溃经孤儿认领零中断恢复
-- **升级**：OTA（TFTP）/ OTG（U盘）/ LOCAL（本地包）三来源统一任务管线：下载→验签→预检→停服→安装→切换→健康观察→提交，失败自动回滚
+- **升级**：远程清单或本地包。下载、校验、换文件。远程包必须带内容签名（公钥在「设置 → 业务账户与内容公钥」导入，随 Hub 业务账户交付）；本地包允许无签名。这一次部署失败会收回；不会自动换回更早的版本。平台自身不通过这条管线升级。
 
 详细设计见 [docs/architecture/](./docs/architecture/)。
 
@@ -278,7 +279,7 @@ dist\cairn-windows-amd64\cairn.exe -addr :8090
 平台代码已完成自前身项目向积微 Cairn 的平台化整合，现已以积微 Cairn 的统一身份面向 IoT 场景。
 
 - [x] M1：supervisor fork 引擎 + 安装制 + Windows 平台补齐
-- [ ] M2：升级管线（OTA/OTG/LOCAL）完整落地
+- [ ] M2：升级管线（远程清单 / 本地包）完整落地
 - [ ] M3：组态编排与总线
 - [ ] 首个开源 Release
 

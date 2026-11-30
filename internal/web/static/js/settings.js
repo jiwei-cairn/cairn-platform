@@ -15,10 +15,46 @@ const SET_NUM = [
 const SET_TEXT = [
   ['ota.serverUrl', 'set-ota-server'],
   ['ota.username', 'set-ota-user'],
-  ['ota.password', 'set-ota-password'],
+  ['ota.contentKeyId', 'set-ota-keyid'],
 ];
 const SET_SELECT = [['logQuota.level', 'set-log-level']];
 const SET_BOOL = [];
+/* 密文字段：已保存时显示星号掩码（真实值不进 DOM），点击后转为密码输入；
+   保存逻辑单独处理（见 collectSettings） */
+const SET_SECRET = [
+  ['ota.password', 'set-ota-password'],
+  ['ota.contentPublicKey', 'set-ota-pubkey'],
+];
+const SECRET_MASK = '************';
+
+/* fillSecret 按是否已保存设置掩码或空输入框。 */
+function fillSecret(id, hasStored, emptyPlaceholder) {
+  const e = el(id);
+  if (!e) return;
+  if (hasStored) {
+    e.type = 'text'; e.value = SECRET_MASK; e.dataset.masked = '1'; e.placeholder = '';
+  } else {
+    e.type = 'password'; e.value = ''; e.dataset.masked = ''; e.placeholder = emptyPlaceholder || '';
+  }
+}
+
+/* bindSecret 点击掩码框 → 清空并转密码输入；空着离开 → 恢复掩码。 */
+function bindSecret(id, storedOf) {
+  const e = el(id);
+  if (!e) return;
+  e.addEventListener('focus', () => {
+    if (e.dataset.masked === '1') { e.dataset.masked = ''; e.type = 'password'; e.value = ''; }
+  });
+  e.addEventListener('blur', () => {
+    if (e.value === '' && e.dataset.masked !== '1' && storedOf()) {
+      e.type = 'text'; e.value = SECRET_MASK; e.dataset.masked = '1';
+    }
+  });
+}
+function secretTyped(id) {
+  const e = el(id);
+  return (e && e.dataset.masked === '1') ? '' : val(id);
+}
 
 function getPath(obj, path) { return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
 function setPath(obj, path, v) {
@@ -28,14 +64,13 @@ function setPath(obj, path, v) {
   o[keys[keys.length - 1]] = v;
 }
 const SET_FIELD_LABEL = {
-  'ota.serverUrl': '远程升级服务器', 'ota.timeoutSec': 'OTA 超时', 'ota.username': 'Hub 用户名', 'web.port': 'Web 监听端口',
+  'ota.serverUrl': '远程升级服务器', 'ota.timeoutSec': 'OTA 超时', 'ota.username': 'Hub 用户名', 'ota.contentKeyId': '内容钥匙编号', 'ota.contentPublicKey': '内容公钥', 'web.port': 'Web 监听端口',
   'logQuota.platformMaxMB': '日志单文件上限', 'collect.intervalSec': '指标采集周期',
 };
 
 function settingsEnter() {
   startSettingsClock();
   loadSettingsPage();
-  loadSuiteServices(); // P1-3：产品套件发布卡片的服务勾选列表
 }
 function settingsLeave() {
   if (settingsClockTimer) { clearInterval(settingsClockTimer); settingsClockTimer = null; }
@@ -75,6 +110,8 @@ function fillSettingsForm(st) {
   SET_TEXT.forEach(([path, id]) => setVal(id, getPath(st, path) ?? ''));
   SET_SELECT.forEach(([path, id]) => setVal(id, getPath(st, path) ?? ''));
   SET_BOOL.forEach(([path, id]) => setChecked(id, !!getPath(st, path)));
+  fillSecret('set-ota-password', !!(st.ota && st.ota.password), '');
+  fillSecret('set-ota-pubkey', !!(st.ota && st.ota.contentPublicKey), 'MCowBQYDK2VwAyEA…');
   clearSetInvalid();
 }
 
@@ -90,13 +127,22 @@ function collectSettings() {
   SET_TEXT.forEach(([path, id]) => setPath(out, path, val(id)));
   SET_SELECT.forEach(([path, id]) => setPath(out, path, val(id)));
   SET_BOOL.forEach(([path, id]) => setPath(out, path, checked(id)));
+  const typedPass = secretTyped('set-ota-password');
+  const stored = (state.settings && state.settings.ota) || {};
+  if (typedPass) out.ota.password = typedPass;
+  else if (out.ota.username && out.ota.username === (stored.username || '') && stored.password) out.ota.password = stored.password;
+  else out.ota.password = '';
+  const typedPub = secretTyped('set-ota-pubkey');
+  if (typedPub) setPath(out, 'ota.contentPublicKey', typedPub);
+  else if (out.ota.contentKeyId && out.ota.contentKeyId === (stored.contentKeyId || '') && stored.contentPublicKey) setPath(out, 'ota.contentPublicKey', stored.contentPublicKey);
+  else setPath(out, 'ota.contentPublicKey', '');
   return out;
 }
 function validateSettings(s) {
   const issues = [];
   const add = (field, message) => issues.push({ field, message });
   const idOf = path => {
-    const all = SET_NUM.concat(SET_TEXT, SET_SELECT, SET_BOOL);
+    const all = SET_NUM.concat(SET_TEXT, SET_SELECT, SET_BOOL, SET_SECRET);
     const hit = all.find(([p]) => p === path);
     return hit ? hit[1] : null;
   };
@@ -108,6 +154,9 @@ function validateSettings(s) {
   const otaUser = String(s.ota.username || '').trim();
   const otaPass = String(s.ota.password || '');
   if ((otaUser !== '') !== (otaPass !== '')) add(idOf('ota.username'), '用户名和口令需要一起填写');
+  const keyId = String(s.ota.contentKeyId || '').trim();
+  const pubKey = String(s.ota.contentPublicKey || '').trim();
+  if ((keyId !== '') !== (pubKey !== '')) add(idOf('ota.contentKeyId'), '钥匙编号和内容公钥需要一起填写');
   if (!(s.ota.timeoutSec >= 5 && s.ota.timeoutSec <= 120)) add(idOf('ota.timeoutSec'), 'OTA 超时需在 5–120 秒');
   const port = (p, label) => { if (!(s[p.split('.')[0]] && s[p.split('.')[0]][p.split('.')[1]] >= 1 && s[p.split('.')[0]][p.split('.')[1]] <= 65535)) add(idOf(p), label + '需在 1–65535 之间'); };
   port('web.port', 'Web 监听端口');
@@ -148,12 +197,15 @@ async function saveSettings() {
     const res = await apiPut('/settings', s);
     state.settings = deepCopy(state.settings) || {};
     Object.keys(s).forEach(k => { state.settings[k] = Object.assign(state.settings[k] || {}, s[k]); });
+    const savedOta = state.settings.ota || {};
+    fillSecret('set-ota-password', !!savedOta.password, '');
+    fillSecret('set-ota-pubkey', !!savedOta.contentPublicKey, 'MCowBQYDK2VwAyEA…');
     showSetRestartBanner(res || {});
     dashboardRestart();
   } catch (e) {
     if (e.issues && e.issues.length) {
       const mapped = e.issues.map(it => ({
-        field: (SET_NUM.concat(SET_TEXT, SET_SELECT, SET_BOOL).find(([p]) => p === it.field) || [null, null])[1],
+        field: (SET_NUM.concat(SET_TEXT, SET_SELECT, SET_BOOL, SET_SECRET).find(([p]) => p === it.field) || [null, null])[1],
         message: it.message,
       })).filter(it => it.field);
       markSetIssues(mapped);
@@ -179,3 +231,6 @@ function showSetRestartBanner(res) {
   if (bar) bar.classList.remove('d-none');
   showToast('warning', '设置已保存：其余字段已热应用，重启平台后生效：' + need.map(n => n.label || n.field).join('、'));
 }
+
+bindSecret('set-ota-password', () => ((state.settings || {}).ota || {}).password);
+bindSecret('set-ota-pubkey', () => ((state.settings || {}).ota || {}).contentPublicKey);

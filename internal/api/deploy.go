@@ -112,9 +112,9 @@ func (s *Server) runDeployPipeline(ctx context.Context, t *upgradeTask, pkgPath,
 	}
 	defer p.Close()
 	m := p.Manifest
-	// ── 内容签名验证（F4 激活）：无签名放行（过渡态）；带签名必须通过信任列表
-	//（编译内置 + TOFU：列表为空时从 OTA 服务器 /healthz 动态获取公钥）──
-	if err := verifyContentSignatureDB(s.DB, m); err != nil {
+	// ── 内容签名验证：远程（OTA/市场）无签名拒绝；本地无签名放行；
+	// 带签名一律须命中设置中导入的内容公钥（trustlist.go）──
+	if err := verifyContentSignatureDB(s.DB, m, source != "local"); err != nil {
 		return err
 	}
 
