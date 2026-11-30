@@ -105,9 +105,24 @@ function btnIdle(btn) {
   delete btn.dataset.origHtml; delete btn.dataset.origDisabled;
 }
 
-/* ══════════════ 区块切换（显隐 + 高亮 + 各区块启停钩子） ══════════════ */
+/* 区块切换。地址栏 hash 与当前页一致，刷新后停在原页。 */
+const APP_SECTIONS = ['dash', 'service', 'market', 'log', 'settings'];
 let currentSection = '';
-function switchSection(key) {
+function sectionFromHash() {
+  const key = (location.hash || '').replace(/^#/, '');
+  return APP_SECTIONS.includes(key) ? key : 'dash';
+}
+function switchSection(key, opts) {
+  if (!APP_SECTIONS.includes(key)) key = 'dash';
+  if (currentSection === key) {
+    if (location.hash !== '#' + key) history.replaceState(null, '', '#' + key);
+    return;
+  }
+  const next = '#' + key;
+  if (location.hash !== next) {
+    if (opts && opts.replace) history.replaceState(null, '', next);
+    else history.pushState(null, '', next);
+  }
   currentSection = key;
   document.querySelectorAll('.app-section').forEach(s => s.classList.add('d-none'));
   el('section-' + key).classList.remove('d-none');
@@ -118,6 +133,13 @@ function switchSection(key) {
   if (key === 'market') marketEnter(); else marketLeave();
   if (key === 'log') logCenterEnter(); else logCenterLeave();
   if (key === 'settings') settingsEnter(); else settingsLeave();
+}
+window.addEventListener('hashchange', onSectionNav);
+window.addEventListener('popstate', onSectionNav);
+function onSectionNav() {
+  if (!currentSection) return;
+  const key = sectionFromHash();
+  if (key !== currentSection) switchSection(key, { replace: true });
 }
 
 /* ══════════════ 统一确认弹窗（单例 #confirm-modal，L1/L2） ══════════════ */

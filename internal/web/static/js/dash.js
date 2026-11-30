@@ -156,6 +156,79 @@ function goServiceDetail(id) {
   openServiceModal(id);
 }
 
+/* 总览开箱：无服务时不先铺主机仪表；有异常时把服务表放到主机指标前面。 */
+function applyDashChrome() {
+  const n = state.services.length;
+  const none = n === 0 && !state.servicesLoading && !state.servicesError;
+  const host = el('dash-host');
+  const summary = el('dash-summary');
+  const panel = el('dash-services-panel');
+  const onboard = el('dash-onboard');
+  const stopped = el('dash-stopped-banner');
+  if (host) host.classList.toggle('d-none', none);
+  if (summary) summary.classList.toggle('d-none', none);
+  if (panel) panel.classList.toggle('d-none', none);
+  if (onboard) onboard.classList.toggle('d-none', !none);
+  if (none) {
+    fillDashOnboard();
+    ensureMarketForOnboard();
+  }
+  const abnormal = state.services.some(s => {
+    const kind = (SERVICE_STATE[rtState(s)] || SERVICE_STATE.unknown).kind;
+    return kind === 'warn' || kind === 'err';
+  });
+  const section = el('section-dash');
+  if (section) section.classList.toggle('dash-alert-first', abnormal && !none);
+  const allStopped = n > 0 && state.services.every(s => ['stopped', 'failed', 'disabled'].includes(rtState(s)));
+  if (stopped) stopped.classList.toggle('d-none', !allStopped);
+}
+
+function hubLinkState() {
+  const url = state.settings && state.settings.ota && String(state.settings.ota.serverUrl || '').trim();
+  if (!url) return 'unconfigured';
+  const err = state.market.catalogError || '';
+  if (/尚未配置/.test(err)) return 'unconfigured';
+  if (err && !state.market.catalog) return 'unreachable';
+  const cat = state.market.catalog;
+  const prods = state.market.products;
+  if (cat && cat.length === 0 && prods && prods.length === 0) return 'empty';
+  return 'ok';
+}
+
+function fillDashOnboard() {
+  const text = el('dash-onboard-text');
+  const btn = el('dash-onboard-primary');
+  if (!text || !btn) return;
+  const link = hubLinkState();
+  if (link === 'unconfigured') {
+    text.textContent = 'Hub 还没配置。到设置里填写远程升级服务器，再从市场安装。也可以在管理页上传本地包。';
+    btn.textContent = '去设置';
+  } else if (link === 'unreachable') {
+    text.textContent = '连不上 Hub。检查设置里的地址和账户，或在管理页上传本地包。';
+    btn.textContent = '去设置';
+  } else if (link === 'empty') {
+    text.textContent = 'Hub 已连通，目录里还没有可装的软件。先在 Hub 发布，或在管理页上传本地包。';
+    btn.textContent = '打开市场';
+  } else {
+    text.textContent = '从市场把软件装到这台机器。装好后不会自动启动，到管理页点启动。';
+    btn.textContent = '打开市场';
+  }
+}
+
+function dashOnboardPrimary() {
+  if (hubLinkState() === 'unconfigured' || hubLinkState() === 'unreachable') switchSection('settings');
+  else switchSection('market');
+}
+
+let dashOnboardMarketOnce = false;
+function ensureMarketForOnboard() {
+  if (dashOnboardMarketOnce || state.services.length) return;
+  const url = state.settings && state.settings.ota && String(state.settings.ota.serverUrl || '').trim();
+  if (!url || state.market.catalog || state.market.catalogError || state.market.loading) return;
+  dashOnboardMarketOnce = true;
+  loadMarket(true).then(() => { if (!state.services.length) fillDashOnboard(); });
+}
+
 /* ══════════════ 服务运行状态表（原「运行」页功能合并至此，只读） ══════════════
 
 数据与大盘轮询同源（refreshDashboard → renderDashAll 联动渲染），
@@ -240,6 +313,7 @@ function renderDashServices() {
   if (!rows.length) {
     tb.innerHTML = '';
     st.innerHTML = emptyState('bi-funnel', state.services.length ? '该筛选下暂无服务' : '暂无纳管服务');
+    applyDashChrome();
     return;
   }
   st.innerHTML = '';
@@ -267,7 +341,10 @@ function renderDashServices() {
       '<td class="num-cell">' + (rt.restartTotal ?? '—') + '</td>' +
       '<td class="num-cell"' + cpuDanger + '>' + fmtPct(rt.cpuPct) + '</td>' +
       '<td class="num-cell"' + memDanger + '>' + fmtMB(rt.memMB) + '</td>' +
-      '<td class="text-end"><button class="btn btn-outline-secondary btn-sm" onclick="goServiceDetail(' + s.id + ')">查看</button></td>' +
+      '<td class="text-end text-nowrap">' +
+        '<button class="btn btn-outline-secondary btn-sm me-1" onclick="openServiceLogs(' + s.id + ')">日志</button>' +
+        '<button class="btn btn-outline-secondary btn-sm" onclick="goServiceDetail(' + s.id + ')">查看</button></td>' +
       '</tr>';
   }).join('');
+  applyDashChrome();
 }

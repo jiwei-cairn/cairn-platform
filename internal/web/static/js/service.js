@@ -127,7 +127,10 @@ function renderServiceCards() {
   }
   if (!state.services.length) {
     wrap.innerHTML = '';
-    st.innerHTML = emptyState('bi-diagram-3', '暂无纳管服务，点击右上角「新建服务」开始配置');
+    st.innerHTML = emptyState('bi-diagram-3', '这台机器上还没有纳管服务。',
+      '<div class="d-flex gap-2 justify-content-center flex-wrap mt-2">' +
+      '<button class="btn btn-primary btn-sm" onclick="switchSection(\'market\')">从市场安装</button>' +
+      '<button class="btn btn-outline-secondary btn-sm" onclick="openServiceModal(0)">上传本地包</button></div>');
     return;
   }
   st.innerHTML = '';
@@ -162,24 +165,24 @@ function cardHtml(s) {
     : '<span class="led ' + meta.led + '"></span>' + escapeHtml(title);
   const avail = state.update.available[s.name]; /* available 以服务名为键（新版 check 协议） */
   const hasCfg = !!(s.configFile && s.configFile.path);
-  let actions = btn(0, 'bi-cloud-arrow-up' + (avail ? '-fill' : ''), avail ? '升级（最新 ' + avail.latest + '）' : '升级（OTA / 本地包）', 'openUpgradeSource(' + s.id + ')', !locked, 'btn-outline-primary');
-  actions += btn(0, 'bi-trash', '卸载（停止并移除纳管）', 'svcUninstall(' + s.id + ', this)', true, 'btn-outline-danger');
-  // 配置：只做配置文件编辑（展示内容 + 修改 + 保存）。
-  // 穿越服务 Web 由卡片标题（svc-name-link）承担 —— 两个入口职责分离：
-  //   标题点击 = 进入服务自己的 Web 控制台（已实现）
-  //   配置按钮 = 编辑部署包里的配置文件
-  actions += btn(0, 'bi-file-earmark-code', hasCfg ? '配置（编辑配置文件）' : '配置（未配置）', 'svcConfig(' + s.id + ')', hasCfg);
-  actions += btn(0, 'bi-sliders', '详情', 'openServiceModal(' + s.id + ')', true, 'btn-outline-primary');
+  let actions = '';
   if (!disabled) {
     actions += btn(0, 'bi-play-fill', '启动', 'svcStart(' + s.id + ')', !busy && stoppedIsh && !locked, 'btn-outline-success');
     actions += btn(0, 'bi-stop-fill', '停止', 'svcStopFlow(' + s.id + ')', !busy && runningIsh && !locked);
     actions += btn(0, 'bi-arrow-repeat', '重启', 'svcRestartFlow(' + s.id + ')', !busy && !locked, 'btn-outline-primary');
   }
-  // 导出软件包（重启后）：把当前产物+清单打成 .cairnpkg 下载，可用于本机重装、
-  // 回退（换设备/换版本）或发布到 OTA 服务器。禁用态服务同样可导出。
-  actions += btn(0, 'bi-box-arrow-up', '导出软件包（.cairnpkg）', 'exportSvcPkg(' + s.id + ', this)', true, 'btn-outline-secondary');
-  // 发布到服务端（业务流程验证切片：导出当前安装态 → 上传 hub；认证随 Phase 3a 接入）。
-  actions += btn(0, 'bi-cloud-upload', '发布到服务端（导出并上传）', 'publishSvcToHub(' + s.id + ', this)', true, 'btn-outline-secondary');
+  actions += btn(0, 'bi-sliders', '详情', 'openServiceModal(' + s.id + ')', true, 'btn-outline-primary');
+  actions += btn(0, 'bi-cloud-arrow-up' + (avail ? '-fill' : ''), avail ? '升级（最新 ' + avail.latest + '）' : '升级', 'openUpgradeSource(' + s.id + ')', !locked);
+  actions += btn(0, 'bi-file-earmark-code', hasCfg ? '配置' : '配置（未配置）', 'svcConfig(' + s.id + ')', hasCfg);
+  actions += btn(0, 'bi-journal-text', '日志', 'openServiceLogs(' + s.id + ')', true);
+  actions += '<div class="dropdown">' +
+    '<button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="更多" aria-label="更多"><i class="bi bi-three-dots"></i></button>' +
+    '<ul class="dropdown-menu dropdown-menu-end">' +
+      '<li><button class="dropdown-item" type="button" onclick="exportSvcPkg(' + s.id + ', this)">导出软件包</button></li>' +
+      '<li><button class="dropdown-item" type="button" onclick="publishSvcToHub(' + s.id + ', this)">发布到 Hub</button></li>' +
+      '<li><hr class="dropdown-divider"></li>' +
+      '<li><button class="dropdown-item text-danger" type="button" onclick="svcUninstall(' + s.id + ', this)">卸载</button></li>' +
+    '</ul></div>';
   return '<div class="col-md-6 col-lg-4">' +
     '<div class="model-card' + (disabled ? ' svc-disabled' : '') + '" id="svc-card-' + s.id + '">' +
     '<div class="model-card-top">' +
@@ -652,7 +655,7 @@ async function exportSvcPkg(id, btnEl) {
   }
 }
 
-/* ── 发布到服务端：导出当前安装态 → 上传 hub（业务流程验证，暂无认证） ── */
+/* 发布到 Hub：导出当前安装态再上传。使用设置里的业务账户。 */
 async function publishSvcToHub(id, btnEl) {
   const row = svcById(id);
   if (!row) return;

@@ -1,18 +1,8 @@
-/* ══════════════════════════════════════════════
-   ④ market 市场：顶部 tab（我的/发现/已安装/已禁用/产品）
-      + 标签筛选 + CSS 瀑布流卡片
-      卡片：名称 / 作者 / 版本 / 发布时间 / 描述 / 依赖标签
-   数据：目录与产品套件来自 /api/market/*（hub services/products 清单的展示视图，
-       平台侧拉取 hub 静态清单；安装状态由本地服务列表 join）。
-      已安装/已禁用由 state.services 运行时推导 join。
-   ══════════════════════════════════════════════ */
+/* 市场：发现 / 产品套件。已安装只是卡片上的标记，清单在管理页。 */
 
 const MARKET_TAB_HINT = {
-  mine:      '自研 / 本地微服务（serviceType = native）',
-  discover:  '浏览目录中的全部微服务',
-  installed: '当前已纳管安装的微服务',
-  disabled:  '已停用（enabled = false）的微服务',
-  product:   '官方产品套件：多微服务组合，一键部署',
+  discover: '目录里的微服务。已安装的回到管理页启停。',
+  product:  '产品套件一次装多个服务，装好后不会自动启动。',
 };
 
 /* ── 进入区块（switchSection 钩子） ── */
@@ -75,13 +65,9 @@ function marketJoined() {
 
 /* ── 当前 tab 数据集（数组） ── */
 function marketItems() {
-  const tab = state.market.tab;
+  const tab = state.market.tab === 'product' ? 'product' : 'discover';
   if (tab === 'product') return state.market.products || [];
-  const joined = marketJoined();
-  if (tab === 'mine') return joined.filter(c => c.serviceType === 'native');
-  if (tab === 'installed') return joined.filter(c => c.installed);
-  if (tab === 'disabled') return joined.filter(c => c.disabled);
-  return joined; /* discover */
+  return marketJoined();
 }
 
 /* ── tab 栏 ── */
@@ -89,10 +75,7 @@ function renderMarketTabs() {
   const wrap = el('market-tabs');
   if (!wrap) return;
   const counts = {
-    mine: marketJoined().filter(c => c.serviceType === 'native').length,
     discover: (state.market.catalog || []).length,
-    installed: state.services.filter(s => s.enabled).length,
-    disabled: state.services.filter(s => !s.enabled).length,
     product: (state.market.products || []).length,
   };
   wrap.innerHTML = MARKET_TABS.map(t =>
@@ -147,7 +130,12 @@ function renderMarketGrid() {
 
   if (state.market.catalogError && !state.market.catalog) {
     grid.innerHTML = '';
-    st.innerHTML = errorState('市场目录加载失败：' + state.market.catalogError, 'marketRetry()');
+    if (/尚未配置/.test(state.market.catalogError)) {
+      st.innerHTML = emptyState('bi-hdd-network', 'Hub 未配置。到设置里填写远程升级服务器后再打开市场。',
+        '<button class="btn btn-primary btn-sm mt-2" onclick="switchSection(\'settings\')">去设置</button>');
+    } else {
+      st.innerHTML = errorState('连不上 Hub：' + state.market.catalogError, 'marketRetry()');
+    }
     return;
   }
   if (state.market.loading && !state.market.catalog) {
@@ -162,7 +150,13 @@ function renderMarketGrid() {
 
   if (!items.length) {
     grid.innerHTML = '';
-    st.innerHTML = emptyState('bi-shop', active.length ? '该标签组合下暂无内容' : '该分类下暂无内容');
+    const tagged = active.length > 0;
+    let text = '目录里还没有可安装的软件。';
+    let extra = '';
+    if (tagged) text = '该标签组合下暂无内容';
+    else if (hubLinkState() === 'empty') text = tab === 'product' ? '目录是空的，Hub 上还没有产品套件。' : '目录是空的。Hub 已连通，还没有可安装的软件。';
+    else if (tab === 'product') text = '还没有产品套件。';
+    st.innerHTML = emptyState('bi-shop', text, extra);
     return;
   }
   st.innerHTML = '';
@@ -183,8 +177,7 @@ function marketCardHtml(c) {
   if (!c.installed) {
     actions = '<button class="btn btn-primary btn-sm" onclick="openInstallModal(\'' + escapeHtml(c.name) + '\')"><i class="bi bi-download me-1"></i>安装</button>';
   } else {
-    actions = '<button class="btn btn-outline-primary btn-sm" onclick="goServiceDetail(' + c.svcId + ')"><i class="bi bi-sliders me-1"></i>管理</button>' +
-      '<button class="btn btn-outline-secondary btn-sm" onclick="switchSection(\'service\')"><i class="bi bi-cloud-arrow-up me-1"></i>升级</button>';
+    actions = '<button class="btn btn-outline-primary btn-sm" onclick="switchSection(\'service\')"><i class="bi bi-sliders me-1"></i>去管理</button>';
   }
   return '<div class="market-card">' +
     '<div class="market-card-head">' +
@@ -318,32 +311,58 @@ function openSuiteInstall(suite) {
   confirmDialog({
     title: '安装产品套件 · ' + suite.name,
     html: '将按依赖顺序安装以下 <b>' + items.length + '</b> 个微服务，版本以套件清单为准：<ul class="mt-2 mb-0 ps-3" style="font-size:13px;">' + rows + '</ul>' +
-      '<div class="mt-2 text-muted" style="font-size:12.5px;">已是该版本的会跳过；版本不同的会改成清单指定版本。任一安装失败会停止后续安装。</div>',
+      '<div class="mt-2 text-muted" style="font-size:12.5px;">已是该版本的会跳过。任一失败会停住，后面的不会装。装好的服务不会自动启动。</div>',
     level: 'L1', confirmText: '开始安装',
   }).then(ok => { if (ok) installSuite(items); });
 }
 
 /* installSuite 按套件锁定版本逐个提交安装并等待终态。 */
 async function installSuite(items) {
-  let done = 0, skipped = 0, failed = null;
-  for (const m of items) {
-    if (!m.version) { failed = { name: m.name, msg: '套件未指定版本' }; break; }
+  const results = items.map(() => 'wait');
+  let cursor = 0;
+  let failed = null;
+  renderSuiteRun(items, cursor, results, '');
+  for (let i = 0; i < items.length; i++) {
+    const m = items[i];
+    cursor = i;
+    renderSuiteRun(items, cursor, results, '');
+    if (!m.version) { results[i] = 'fail'; failed = { name: m.name, msg: '套件未指定版本' }; break; }
     const installed = state.services.find(s => s.name === m.name);
-    if (installed && installed.version === m.version) { skipped++; continue; }
+    if (installed && installed.version === m.version) { results[i] = 'skip'; continue; }
     try {
       const r = await apiPost('/upgrade/apply', { name: m.name, version: m.version, channel: 'market' });
-      if (r.skipped) { skipped++; continue; }
+      if (r.skipped) { results[i] = 'skip'; continue; }
       const ok = await waitUpgradeTaskDone(r.taskId);
-      if (!ok) { failed = { name: m.name, msg: '部署任务失败' }; break; }
-      done++;
+      if (!ok) { results[i] = 'fail'; failed = { name: m.name, msg: '部署任务失败' }; break; }
+      results[i] = 'ok';
       await loadServices(true);
-      renderServiceCards();
-    } catch (e) { failed = { name: m.name, msg: e.message }; break; }
+    } catch (e) { results[i] = 'fail'; failed = { name: m.name, msg: e.message }; break; }
   }
+  if (failed) {
+    for (let i = 0; i < results.length; i++) if (results[i] === 'wait') results[i] = 'left';
+  }
+  const landed = results.map((r, i) => (r === 'ok' || r === 'skip') ? (items[i].displayName || items[i].name) : null).filter(Boolean);
+  const fresh = results.filter(r => r === 'ok').length;
+  const skipped = results.filter(r => r === 'skip').length;
+  const note = failed
+    ? '停在「' + failed.name + '」：' + failed.msg + '。已经落地的有：' + (landed.join('、') || '无') + '。新装上的不会自动启动。'
+    : '新装 ' + fresh + ' 个，跳过 ' + skipped + ' 个。新装上的不会自动启动。';
+  renderSuiteRun(items, -1, results, note);
   renderMarketGrid();
-  if (failed) showToast('warning', '套件安装中断于「' + failed.name + '」：' + failed.msg + '（已装 ' + done + ' 个）');
-  else showToast('success', '套件安装完成：装好 ' + done + ' 个，跳过已是该版本的 ' + skipped + ' 个');
-  switchSection('service');
+}
+
+function renderSuiteRun(items, cursor, results, note) {
+  const box = el('suite-run');
+  if (!box) return;
+  const label = { wait: '等待', ok: '已安装，未运行', skip: '已是该版本，跳过', fail: '失败', left: '未安装' };
+  box.classList.remove('d-none');
+  box.innerHTML = '<div class="panel-title"><i class="bi bi-box-seam" style="color:var(--primary)"></i>套件安装</div>' +
+    '<ul class="mb-2">' + items.map((m, i) => {
+      const st = results[i] === 'wait' && i === cursor ? '进行中' : (label[results[i]] || '等待');
+      return '<li>' + escapeHtml(m.displayName || m.name) + ' <code>' + escapeHtml(m.version || '') + '</code> · ' + st + '</li>';
+    }).join('') + '</ul>' +
+    (note ? '<p class="small mb-2">' + escapeHtml(note) + '</p>' : '') +
+    '<button class="btn btn-outline-primary btn-sm" type="button" onclick="switchSection(\'service\')">去管理页启动</button>';
 }
 
 /* waitUpgradeTaskDone 轮询部署任务至终态（success → true / failed → false）。

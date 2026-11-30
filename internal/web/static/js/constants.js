@@ -34,11 +34,8 @@ const LOG_BUFFER_MAX_DEFAULT = 2000;
 const RESTART_MODE_LABEL = { backoff: '退避重启', periodic: '周期重启' };
 
 const MARKET_TABS = [
-  { key: 'mine',     label: '我的',     icon: 'bi-person-workspace' },
   { key: 'discover', label: '发现',     icon: 'bi-compass' },
-  { key: 'installed',label: '已安装',   icon: 'bi-check2-circle' },
-  { key: 'disabled', label: '已禁用',   icon: 'bi-slash-circle' },
-  { key: 'product',  label: '产品',     icon: 'bi-box-seam' },
+  { key: 'product',  label: '产品套件', icon: 'bi-box-seam' },
 ];
 
 /* 全局 state —— 前端唯一数据源（交互说明 §1.2） */
@@ -57,7 +54,7 @@ const state = {
   /* 日志中心 */
   log: {
     es: null, lines: [], paused: false, pendingCount: 0,
-    serviceFilter: '', keyword: '', levelFilter: '', connected: false,
+    serviceFilter: '', keyword: '', levelFilter: '', connected: false, pendingService: '',
     reconnectAttempts: 0, truncated: false, needRebuild: false, lastTs: 0,
   },
   /* 升级 */
@@ -72,7 +69,7 @@ const state = {
   settings: null, settingsLoading: false, settingsError: null,
   /* 市场 */
   market: {
-    tab: 'discover',          // mine|discover|installed|disabled|product
+    tab: 'discover',          // discover | product
     activeTags: [],           // 标签筛选（交集）
     catalog: null,            // /api/market/catalog 发现目录
     catalogError: null,

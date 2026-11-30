@@ -18,7 +18,7 @@ import (
 var staticFS embed.FS
 
 // requestLogger 把 HTTP 请求日志接入 logx（mod=http 分支）。
-// 大盘/日志/U盘/任务等高频轮询接口降级为 Debug，避免刷满日志。
+// 大盘/日志/任务等高频轮询接口降级为 Debug，避免刷满日志。
 func requestLogger(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)

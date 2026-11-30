@@ -22,7 +22,18 @@ function logBufferMax() {
 /* ── 生命周期 ── */
 function logCenterEnter() {
   fillLogServiceSelect();
+  if (state.log.pendingService) {
+    const sel = el('log-service');
+    const want = state.log.pendingService;
+    state.log.pendingService = '';
+    if (sel && Array.from(sel.options).some(o => o.value === want)) sel.value = want;
+  }
   openLogStream();
+}
+function openServiceLogs(id) {
+  state.log.pendingService = String(id);
+  if (currentSection === 'log') logCenterEnter();
+  else switchSection('log');
 }
 function logCenterLeave() {
   closeLogStreamConn();

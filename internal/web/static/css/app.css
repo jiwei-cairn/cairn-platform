@@ -214,7 +214,16 @@ mark.log-hit { background: var(--hit-bg); color: inherit; padding: 0 1px; border
 .mc-stat .lbl { font-size: 11.5px; color: var(--muted-color); margin-top: 4px; }
 /* 卡片操作行：8 个图标按钮收束一行——间距 4px + 按钮内边距收紧
    （约 252px 总宽，1/3 栅格卡片 ~350px 内轻松放下；窄屏仍允许换行兜底）。 */
-.model-card-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+#section-dash.dash-alert-first { display: flex; flex-direction: column; }
+#section-dash.dash-alert-first > .section-header,
+#section-dash.dash-alert-first > #dash-stale,
+#section-dash.dash-alert-first > .info-banner:first-of-type { order: 0; }
+#section-dash.dash-alert-first #dash-summary { order: 1; }
+#section-dash.dash-alert-first #dash-stopped-banner { order: 2; }
+#section-dash.dash-alert-first #dash-services-panel { order: 3; }
+#section-dash.dash-alert-first #dash-host { order: 4; }
+.model-card-actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.model-card-actions .dropdown-menu { z-index: 20; }
 .model-card-actions .btn { padding: .2rem .45rem; font-size: 12.5px; line-height: 1; }
 .min-w-0 { min-width: 0; }
 .svc-disabled { opacity: .55; }

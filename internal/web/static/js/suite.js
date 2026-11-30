@@ -1,10 +1,10 @@
-/* ══════════════════════════════════════════════
-   产品套件发布（P1-3：设置页卡片）
-   勾选已装服务 + 套件元信息 → POST /api/publish/suite
-   → 合成 .cairnproduct 上传 hub → 市场可见
-   ══════════════════════════════════════════════ */
-
-/* ── 进入设置页：加载服务勾选列表 ── */
+/* 产品套件发布：管理页「发布套件」展开这张卡片。 */
+function toggleSuiteCard() {
+  const card = el('suite-card');
+  if (!card) return;
+  card.classList.toggle('d-none');
+  if (!card.classList.contains('d-none')) loadSuiteServices();
+}
 async function loadSuiteServices() {
   const box = el('sp-services');
   if (!box) return;

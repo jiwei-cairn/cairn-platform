@@ -1,7 +1,6 @@
 /* ══════════════════════════════════════════════
-   ⑤ update 升级能力（并入管理页）：已装版本表 / TFTP 检查 /
-     升级任务轮询（GET /api/upgrade/tasks/{taskId}）/
-     U盘状态轮询（供 OTG tab 消费）/ 升级历史与回滚
+   升级：远程清单或本地包，任务轮询，升级历史。
+     换回旧版是再上传一份旧包，不会自动回滚。
    主理人裁决：apply 返回 taskId，统一任务轮询
    ══════════════════════════════════════════════ */
 
@@ -132,6 +131,7 @@ function adaptTask(t) {
     phaseIndex: idx,
     phases,
     mode: t.source === 'ota' ? 'ota' : 'manual',
+    deployMode: t.mode,
     serviceName: t.name, targetVersion: t.toVersion, fromVersion: t.fromVersion,
     detail: t.error || t.detail || '', source: t.source, taskId: t.taskId,
   };
@@ -204,6 +204,16 @@ function openUpgradeModal() {
 function upgradeBgContinue() { umModal.hide(); } /* 后台继续：关 Modal 不断任务 */
 function closeUpgradeModal() { umModal.hide(); }
 
+async function startJustInstalled() {
+  const name = state.update.taskSnapshot && state.update.taskSnapshot.serviceName;
+  await loadServices(true);
+  const row = state.services.find(s => s.name === name);
+  if (!row) { showToast('warning', '还没找到刚装上的服务'); return; }
+  closeUpgradeModal();
+  switchSection('service');
+  svcStart(row.id);
+}
+
 function renderUpgradeModal(t) {
   if (!t) return;
   setText('um-svc', t.serviceName || '服务');
@@ -228,8 +238,15 @@ function renderUpgradeModal(t) {
     result.classList.remove('d-none');
     let html = '';
     if (t.status === 'success') {
-      html = '<div class="um-result-banner ok"><i class="bi bi-check-circle-fill me-2"></i>升级成功' +
-        (t.targetVersion ? '，当前版本 <b>' + escapeHtml(t.targetVersion) + '</b>' : '') + '</div>';
+      if (t.deployMode === 'install') {
+        html = '<div class="um-result-banner ok"><i class="bi bi-check-circle-fill me-2"></i>已安装、未运行' +
+          (t.targetVersion ? '，版本 <b>' + escapeHtml(t.targetVersion) + '</b>' : '') +
+          '</div><div class="small text-muted mt-2">首次安装不会自动启动。</div>' +
+          '<button class="btn btn-primary btn-sm mt-2" type="button" onclick="startJustInstalled()"><i class="bi bi-play-fill me-1"></i>启动</button>';
+      } else {
+        html = '<div class="um-result-banner ok"><i class="bi bi-check-circle-fill me-2"></i>升级成功' +
+          (t.targetVersion ? '，当前版本 <b>' + escapeHtml(t.targetVersion) + '</b>' : '') + '</div>';
+      }
     } else if (t.status === 'failed') {
       html = '<div class="um-result-banner err"><i class="bi bi-x-octagon-fill me-2"></i>升级失败：' + escapeHtml(t.detail || '未知原因') + '</div>';
     }
@@ -277,7 +294,7 @@ function renderRecords() {
     if (r.durationMs != null && r.durationMs >= 0) extra.push('耗时 ' + fmtDurationMs(r.durationMs));
     const extraHtml = extra.length ? ' <span class="text-muted" style="font-size:12px;">(' + extra.join(' · ') + ')</span>' : '';
     // 覆盖式升级无多版本目录，回退 = 重新上传旧版包（decisions.md B6/D1）。
-    let action = '<button class="btn btn-outline-secondary btn-sm" onclick="promptLocalRollback(' + r.serviceId + ')" title="通过上传旧版本包回退"><i class="bi bi-arrow-counterclockwise me-1"></i>旧版重装</button>';
+    let action = '<button class="btn btn-outline-secondary btn-sm" onclick="promptLocalRollback(' + r.serviceId + ')" title="上传一份旧版本包装上，不会自动换回"><i class="bi bi-arrow-counterclockwise me-1"></i>旧版重装</button>';
     return '<tr>' +
       '<td class="text-nowrap">' + fmtDateTime(r.at) + '</td>' +
       '<td><span class="badge ' + lvl[0] + '">' + lvl[1] + '</span></td>' +
@@ -291,7 +308,7 @@ function renderRecords() {
 // promptLocalRollback 引导用户走本地包回退（不再有服务端一键回滚端点）。
 function promptLocalRollback(serviceId) {
   const svc = svcById(serviceId);
-  showToast('info', '回退方式：获取旧版本 .cairnpkg（如从导出或服务器历史包下载），在升级页选择「本地包升级」上传安装。' + (svc ? '（' + svc.name + '）' : ''));
+  showToast('info', '上传一份旧版本的 .cairnpkg。平台不会自动换回旧版。' + (svc ? '（' + svc.name + '）' : ''));
 }
 
 /* ══════════════ 升级来源：OTA 或本地 .cairnpkg ══════════════ */
@@ -342,7 +359,7 @@ function renderUsLocal() {
   body.innerHTML =
     '<div class="mb-3"><label class="form-label fw-semibold" for="us-local-file">升级包（.cairnpkg）<span class="text-danger">*</span></label>' +
     '<input type="file" class="form-control" id="us-local-file" accept=".cairnpkg">' +
-    '<div class="form-text">包内清单声明的服务与版本为准；与当前版本不一致即可升级（含回退）。</div></div>' +
+    '<div class="form-text">按包内清单安装。要换回旧版，上传那一版的包。失败时这一次部署会收回，不会自动换回更早的版本。</div></div>' +
     '<div class="info-banner mb-0"><i class="bi bi-info-circle me-2" style="color:var(--primary)"></i>覆盖式部署：停服 → 换文件 → 启服。数据目录 data/' + escapeHtml(row.name) + '/ 不受影响；被覆盖的用户配置保留 .bak 一份。</div>' +
     '<button class="btn btn-primary mt-3" onclick="startLocalUpgrade()"><i class="bi bi-box-arrow-in-up me-1"></i>上传并部署</button>';
 }

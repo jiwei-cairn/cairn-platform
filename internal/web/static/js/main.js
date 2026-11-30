@@ -59,7 +59,7 @@ async function init() {
   renderServiceCards();
   renderDashLoading();
   await loadServices();
-  switchSection('dash');
+  switchSection(sectionFromHash(), { replace: true });
 
   
 }

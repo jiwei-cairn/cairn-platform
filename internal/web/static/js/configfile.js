@@ -23,6 +23,8 @@ async function openConfigfile(svcId) {
   el('cf-editor').value = '';
   el('cf-editor').disabled = true;
   el('cf-dirty').classList.add('d-none');
+  const reload = el('cf-reload');
+  if (reload) reload.classList.add('d-none');
   setHtml('cf-history-tbody', '');
   btnIdle(el('cf-save'));
   cfModal.show();
@@ -62,6 +64,26 @@ function closeConfigfile() {
     cfConfirmedClose = true;   /* 放行守卫 */
     cfModal.hide();
   });
+}
+
+async function cfReload() {
+  if (!cfCtx) return;
+  const reload = el('cf-reload');
+  if (reload) reload.classList.add('d-none');
+  setText('cf-status', '重新加载中…');
+  try {
+    const d = await apiGet('/services/' + cfCtx.svcId + '/configfile');
+    cfCtx.path = d.path;
+    cfCtx.modifiedAt = d.modifiedAt;
+    cfCtx.original = d.content || '';
+    const ed = el('cf-editor');
+    ed.value = d.content || '';
+    setText('cf-status', '已重新加载 · 修改于 ' + fmtDateTime(d.modifiedAt));
+    updateCfDirty();
+  } catch (e) {
+    setText('cf-status', '重新加载失败：' + e.message);
+    if (reload) reload.classList.remove('d-none');
+  }
 }
 
 /* 关闭前守卫（点右上角 ×、按 Esc、点遮罩时触发）。
@@ -131,7 +153,9 @@ async function cfSave() {
   } catch (e) {
     showToast('danger', '保存失败：' + e.message);
     if ((e.status === 409) && /外部修改/.test(e.message)) {
-      setText('cf-status', '保存冲突：请重新打开');
+      setText('cf-status', '文件在外部被改过。重新加载后再保存。');
+      const reload = el('cf-reload');
+      if (reload) reload.classList.remove('d-none');
     }
   } finally { btnIdle(btn); }
 }
@@ -145,7 +169,7 @@ async function loadConfigfileHistory(svcId) {
   try {
     const d = await apiGet('/services/' + svcId + '/configfile/history') || {};
     if (!d.exists) {
-      tb.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-3">暂无快照（服务启动验证通过后自动留存）</td></tr>';
+      tb.innerHTML = '<tr><td colspan="3" class="text-center text-muted py-3">还没有快照。服务启动并验证通过后会留下一份；之后每次成功启动都会覆盖它。</td></tr>';
       return;
     }
     tb.innerHTML =
