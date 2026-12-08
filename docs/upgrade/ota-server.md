@@ -327,9 +327,7 @@ POST /rescan            手动重建三份 index.json
 
 ```
 # 发布一个新版本
-1. 打包
-   $ cairn-pack build --name data-collector --version 1.4.0 \
-       --os linux --arch arm64 --binary ./build/collector --out ./dist/
+1. 在平台管理页导出已安装服务（更多 → 导出软件包），得到 .cairnpkg
 
 2. 复制到服务器
    $ cp ./dist/data-collector-1.4.0-linux-arm64.cairnpkg \

@@ -1,8 +1,7 @@
 // export.go — 导出已安装服务为 .cairnpkg（decisions.md D9：闭环出口）。
 //
 // 导出内容 = 服务目录当前产物（bin/dependencies/config）+ 安装清单快照
-// 重新打包。导出包与手工打包的包无任何区别，可用于本地升级、回退
-// 或放到 OTA 服务器分发。
+// 重新打包。这是唯一的打包出口，可用于本地升级、回退或放到 Hub 分发。
 package api
 
 import (

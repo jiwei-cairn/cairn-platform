@@ -289,34 +289,13 @@ POST /api/services/{id}/export
 
 **导出时的版本来源**：取服务当前记录的版本号（用户手填的值，已通过语义化校验）。
 
-**导出包可否直接用于升级**：可以。导出包与手工打包的包格式一致，无任何区别。
+**导出包可否直接用于升级**：可以。管理页导出的包就是合规包。
 
 ---
 
-## 9. 打包工具（`cairn-pack`）
+## 9. 打包出口
 
-需要提供一个 CLI 工具：
-
-```
-cairn-pack build \
-  --name data-collector \
-  --version 1.3.0 \
-  --os linux --arch arm64 \
-  --entrypoint bin/data-collector \
-  --binary ./build/data-collector \
-  --dependency ./build/libfoo.so \
-  --config ./config/app.conf \
-  --args "-c" "config/app.conf" \
-  --out data-collector-1.3.0-linux-arm64.cairnpkg
-```
-
-工具职责：
-1. 收集文件、计算 sha256、生成 `files[]`
-2. 生成 `manifest.json`（`signature: null`）
-3. 按 ZIP 打包，**确保 manifest.json 是第一个条目**
-4. 输出合规包
-
-> 本轮可先用脚本近似实现，但最终应提供正式 CLI，避免手工打包出错。
+不另提供命令行打包工具。合规包只从平台管理页导出：已安装服务的「更多 → 导出软件包」。导出按本规范收集文件、计算 sha256、生成 `manifest.json` 并打成 ZIP（`manifest.json` 为第一个条目）。
 
 ---
 
