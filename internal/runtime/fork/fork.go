@@ -7,6 +7,7 @@
 package fork
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
@@ -100,9 +101,16 @@ func (r *Runtime) EnsureUnit(def runtime.UnitDef) error {
 	}
 	name := runtime.UnitKeyFor(def.ServiceID)
 	if u, ok := r.units[name]; ok {
+		old := u.def
 		u.mu.Lock()
 		u.def = def
+		running := u.started
 		u.mu.Unlock()
+		// 日志策略变更不重启进程（它不在 unitFingerprint 里），所以运行中的
+		// 服务要在这里拿到新的轮转参数，否则要等进程下次重启才生效。
+		if running && !bytes.Equal(old.LogPolicy, def.LogPolicy) {
+			svclog.Attach(def.ServiceID, def.Name, svclog.ParsePolicy(def.LogPolicy))
+		}
 		return nil
 	}
 	u := &unit{def: def, done: make(chan struct{}), tail: newTailBuffer(tailLines)}
@@ -325,6 +333,28 @@ func (r *Runtime) Status(name string) (runtime.UnitStatus, error) {
 		st.State = runtime.UnitStopped
 	}
 	return st, nil
+}
+
+// KillAll 强制结束全部仍在运行的受管进程（平台退出时的最后保障）。
+// 正常停止已超时才会走到这里：此时不再请求优雅退出，直接整树强杀。
+func (r *Runtime) KillAll() {
+	r.mu.Lock()
+	units := make([]*unit, 0, len(r.units))
+	for _, u := range r.units {
+		units = append(units, u)
+	}
+	r.mu.Unlock()
+	for _, u := range units {
+		u.mu.Lock()
+		pid, started, svcID := u.pid, u.started, u.def.ServiceID
+		u.started = false
+		u.mu.Unlock()
+		if !started || pid <= 0 {
+			continue
+		}
+		logx.Module("fork").Warn("退出前强制结束未停止的服务进程", "unit", runtime.UnitKeyFor(svcID), "pid", pid)
+		killProcessTree(pid)
+	}
 }
 
 // Close 关闭运行时（不再发退出事件）。

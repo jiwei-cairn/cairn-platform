@@ -62,6 +62,10 @@ type Runtime interface {
 	Stop(name string, timeout time.Duration) error
 	// Status 查询进程当前状态（无登记时 State 为 UnitNotFound，不返回错误）。
 	Status(name string) (UnitStatus, error)
+	// KillAll 强制结束全部仍在运行的受管进程，不等待优雅退出。
+	// 仅在平台退出、正常停止已超时的情况下调用，作为「子进程不随平台遗留」
+	// 的最后保障。
+	KillAll()
 	// Close 释放底层资源。
 	Close()
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/config"
+	"github.com/jiwei-cairn/cairn-platform/internal/logx"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
@@ -85,10 +86,43 @@ func (s *SettingsStore) Save(app config.App) error {
 }
 
 // decodeSettings 在默认值基础上反序列化，缺失字段保持默认。
+//
+// 逐段容错：配置按段（web / ota / logQuota / collect）分别解码，某一段格式
+// 与当前结构不符（旧版本把数字存成了文字之类）时，只有这一段回落默认值，
+// 其余段照常生效。整份一起解码的话，任何一处类型不符都会让平台启动失败，
+// 且没有修复入口。
 func decodeSettings(raw []byte) (config.App, error) {
 	app := config.Default()
-	if err := json.Unmarshal(raw, &app); err != nil {
+	def := app
+	var sections map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &sections); err != nil {
 		return config.App{}, err
+	}
+	targets := map[string]any{
+		"web":      &app.Web,
+		"ota":      &app.OTA,
+		"logQuota": &app.LogQuota,
+		"collect":  &app.Collect,
+	}
+	for name, target := range targets {
+		data, ok := sections[name]
+		if !ok {
+			continue // 缺失的段保持默认值
+		}
+		if err := json.Unmarshal(data, target); err != nil {
+			logx.Module("store").Warn("平台配置段落格式不符，已回落默认值",
+				"section", name, "err", err)
+			switch target.(type) {
+			case *config.Web:
+				app.Web = def.Web
+			case *config.OTA:
+				app.OTA = def.OTA
+			case *config.LogQuota:
+				app.LogQuota = def.LogQuota
+			case *config.Collect:
+				app.Collect = def.Collect
+			}
+		}
 	}
 	return app, nil
 }

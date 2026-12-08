@@ -20,6 +20,7 @@ type fakeRuntime struct {
 	stopGate  chan struct{} // 非 nil 时 Stop 阻塞到它关闭（模拟真实停止耗时）
 	exits     chan runtime.UnitExit
 	starts    int
+	killAll   int
 	stops     int
 }
 
@@ -66,6 +67,14 @@ func (f *fakeRuntime) Status(name string) (runtime.UnitStatus, error) {
 	return runtime.UnitStatus{Name: name, State: runtime.UnitNotFound}, nil
 }
 func (f *fakeRuntime) Close() {}
+
+// KillAll 记录「退出前强制结束全部」被调用（runtime.Runtime 接口要求）。
+func (f *fakeRuntime) KillAll() {
+	f.mu.Lock()
+	f.killAll++
+	f.running = map[string]bool{}
+	f.mu.Unlock()
+}
 
 // Exits 实现 runtime.ExitWatcher：监管引擎从这里接收进程退出事件。
 func (f *fakeRuntime) Exits() <-chan runtime.UnitExit { return f.exits }
@@ -194,5 +203,83 @@ func TestStartAfterStopRelaunches(t *testing.T) {
 			}
 			waitState(t, e, 1, StateRunning)
 		})
+	}
+}
+
+// TestFuseCounterResetsAfterSuccessfulStart 服务成功运行后，连续失败计数从零重新算。
+// 不清零的话，稳定运行很久后的一次偶发崩溃会按历史累计次数退避或触发熔断。
+func TestFuseCounterResetsAfterSuccessfulStart(t *testing.T) {
+	rt := newFakeRuntime()
+	// 熔断上限 3 次：连续失败 3 次进入 failed。退避间隔取最小，让测试跑得快。
+	pol := `{"mode":"backoff","maxRetries":3,"backoffBase":1,"backoffMax":2}`
+	e := newTestEngine(t, rt, store.Service{ID: 1, RestartPolicy: []byte(pol)})
+
+	waitForState := func(want State) {
+		t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for time.Now().Before(deadline) {
+			if s, _ := e.Snapshot(1); State(s.State) == want {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		s, _ := e.Snapshot(1)
+		t.Fatalf("等待状态 %s 超时，当前 %s", want, s.State)
+	}
+	failures := func() int { s, _ := e.Snapshot(1); return s.ConsecutiveFailures }
+
+	// 只手动启动一次：手动启动带「重置计数」语义，之后由退避到期自动重试，
+	// 计数才会真实累加。
+	if !e.Start(1) {
+		t.Fatal("启动请求应被受理")
+	}
+	for i := 1; i <= 2; i++ {
+		waitForState(StateStarting)
+		rt.exit(1)
+		waitForState(StateBackoff)
+		if got := failures(); got != i {
+			t.Fatalf("第 %d 次失败后连续失败计数应为 %d，得到 %d", i, i, got)
+		}
+	}
+
+	// 退避到期后的自动重试成功并进入运行：计数应清零。
+	waitForState(StateRunning)
+	if got := failures(); got != 0 {
+		t.Fatalf("成功运行后连续失败计数应为 0，得到 %d", got)
+	}
+
+	// 运行中崩溃一次：按第 1 次失败计算，而不是第 3 次（否则会直接熔断）。
+	rt.exit(1)
+	waitForState(StateBackoff)
+	if got := failures(); got != 1 {
+		t.Fatalf("成功运行后的首次崩溃应计为第 1 次，得到 %d", got)
+	}
+}
+
+// TestCloseKillsServicesThatFailToStop 退出时停止未在限时内完成，必须强制结束进程，
+// 否则这些服务会继续运行并在下次启动时被原样接回。
+func TestCloseKillsServicesThatFailToStop(t *testing.T) {
+	rt := newFakeRuntime()
+	rt.stopFails = true
+	e := newTestEngine(t, rt, store.Service{ID: 1})
+	if !e.Start(1) {
+		t.Fatal("启动请求应被受理")
+	}
+	waitState(t, e, 1, StateRunning)
+
+	// 直接关闭引擎：停止失败（权限不足）时进程还活着，退出流程不能把它当成
+	// 「已停止」放行，必须等到超时后强制结束。
+	e.Close()
+
+	time.Sleep(200 * time.Millisecond)
+	rt.mu.Lock()
+	killed := rt.killAll
+	alive := len(rt.running)
+	rt.mu.Unlock()
+	if killed != 1 {
+		t.Fatalf("停止失败的服务应被强制结束，KillAll 调用 %d 次", killed)
+	}
+	if alive != 0 {
+		t.Fatalf("强制结束后不应残留运行中的进程，得到 %d 个", alive)
 	}
 }

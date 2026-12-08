@@ -597,6 +597,12 @@ func (s *Server) otaDownloadOnce(ctx context.Context, entry *pack.IndexEntry, ba
 			u = bu.ResolveReference(ru).String()
 		}
 	}
+	// 清单里的绝对地址可以指向任何主机：只从配置的服务器下载。
+	// 包本身仍要过验签，所以这不是代码执行风险；但跨主机下载会把账户口令
+	// 带走（apply 已不同源不带），且用户以为装的是「服务器上的那个包」。
+	if err := cred.sameOriginError(u); err != nil {
+		return 0, &downloadError{downloadFatal, err}
+	}
 
 	// 断点续传：.part 已收字节作为 Range 起点。
 	var have int64

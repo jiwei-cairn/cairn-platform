@@ -92,6 +92,11 @@ type Sink struct {
 	quit  chan struct{}
 	done  chan struct{}
 	drops atomic.Int64
+
+	// repolicy 运行中更新轮转参数的指令通道（由落盘协程消费）。
+	repolicy chan Policy
+	// rotReq 从落盘协程读取当前轮转参数（rotation 使用）。
+	rotReq chan chan rotationSpec
 }
 
 // Write 实现 io.Writer。os/exec 为 Stdout/Stderr 各起一个拷贝协程，可能
@@ -188,6 +193,10 @@ func (s *Sink) writeLoop() {
 				logx.Module("svclog").Warn("服务日志写文件失败", "service", s.name, "err", err)
 				time.Sleep(time.Second) // 磁盘满等持续错误退避，避免刷屏
 			}
+		case p := <-s.repolicy:
+			s.swapLogger(p)
+		case out := <-s.rotReq:
+			out <- rotationSpec{s.lj.MaxSize, s.lj.MaxBackups}
 		}
 	}
 }
@@ -222,6 +231,22 @@ func (s *Sink) Name() string { return s.name }
 
 // FilePath 平台侧落盘文件路径（导出用）。
 func (s *Sink) FilePath() string { return s.lj.Filename }
+
+// rotationSpec 是一次轮转参数读取的通道类型（rotation ↔ 落盘协程）。
+type rotationSpec struct{ size, backups int }
+
+// rotation 返回当前生效的轮转参数（单文件上限 MB、保留份数）。
+// 写入器由落盘协程独占，这里经它读取，避免与正在进行的更换并发。
+func (s *Sink) rotation() (maxSizeMB, maxBackups int) {
+	out := make(chan rotationSpec, 1)
+	select {
+	case s.rotReq <- out:
+		r := <-out
+		return r.size, r.backups
+	case <-s.done:
+		return 0, 0
+	}
+}
 
 func (s *Sink) close() {
 	close(s.quit)
@@ -273,15 +298,43 @@ var (
 
 // Attach 返回服务日志出口（幂等）：首次创建并从平台侧文件尾部回填历史；
 // 此后（服务重启、API 侧查询）复用同一实例——服务重启不清空日志页历史。
+//
+// 出口已存在时把轮转参数更新为本次传入的值：服务定义里的日志策略可以在
+// 服务运行期间修改，而修改日志策略不会重启进程，不在这里更新的话新参数
+// 要等到进程下次重启才生效。
 func Attach(id int, name string, p Policy) *Sink {
+	p = p.withDefaults()
 	mgrMu.Lock()
 	defer mgrMu.Unlock()
 	if s, ok := sinks[id]; ok {
+		s.applyPolicy(p)
 		return s
 	}
 	s := newSink(id, name, p, config.LogsDir("services"))
 	sinks[id] = s
 	return s
+}
+
+// applyPolicy 把轮转参数换成 p。更换动作交给落盘协程执行：写入器只在那里
+// 使用，在外层直接改它的字段会与正在进行的写入冲突。
+func (s *Sink) applyPolicy(p Policy) {
+	select {
+	case s.repolicy <- p:
+	case <-s.done: // 落盘协程已退出（出口正在关闭），无需更新
+	}
+}
+
+// swapLogger 在落盘协程内执行：按新参数换一个写入器，文件路径保持不变。
+func (s *Sink) swapLogger(p Policy) {
+	old := s.lj
+	next := &lumberjack.Logger{
+		Filename:   old.Filename,
+		MaxSize:    p.MaxSizeMB,
+		MaxBackups: p.MaxBackups,
+		LocalTime:  old.LocalTime,
+	}
+	_ = old.Close()
+	s.lj = next
 }
 
 // Detach 关闭并移除一个服务日志出口（服务删除时调用，回收落盘协程与文件句柄）。
@@ -333,9 +386,11 @@ func newSink(id int, name string, p Policy, dir string) *Sink {
 			MaxBackups: p.MaxBackups,
 			LocalTime:  true,
 		},
-		q:    make(chan string, fileQueue),
-		quit: make(chan struct{}),
-		done: make(chan struct{}),
+		q:        make(chan string, fileQueue),
+		repolicy: make(chan Policy, 1),
+		rotReq:   make(chan chan rotationSpec, 1),
+		quit:     make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 	s.preload()
 	go s.writeLoop()

@@ -208,6 +208,14 @@ func closeJob(job uintptr) {
 	}
 }
 
+// killProcessTree 按进程号强杀整棵进程树（平台退出兜底）：taskkill /T /F。
+func killProcessTree(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = taskkill(pid, true)
+}
+
 // killByPid 按 PID 强杀（认领清场专用：无 job 的外来旧实例）。
 func killByPid(pid int) error {
 	if pid == 0 {
@@ -284,11 +292,17 @@ func (r *Runtime) adoptLive(name string, def runtime.UnitDef, reg *regEntry) boo
 		r.startAdoptWatch(u, name)
 		return true
 	}
-	// 存活但不可认领：清场，防重复拉起。
-	logx.Module("fork").Warn("旧实例无法认领（锚点缺失或不匹配），先清场再重拉",
+	// 存活但不可认领。只有「创建时间一致、仅映像不符」才能确认是自己的旧实例，
+	// 可以清场防重复拉起；进程号已被系统分给别的程序时不能动手，否则会误杀
+	// 无关进程。与 linux 分支同语义。
+	if reg.StartTime != "" && procStartTime(reg.PID) == reg.StartTime {
+		logx.Module("fork").Warn("旧实例映像不符，先清场再重拉", "unit", name, "pid", reg.PID)
+		_ = killByPid(reg.PID)
+		time.Sleep(200 * time.Millisecond)
+		return false
+	}
+	logx.Module("fork").Warn("旧实例 PID 已被复用或锚点不可取，放弃认领（不结束该进程）",
 		"unit", name, "pid", reg.PID)
-	_ = killByPid(reg.PID)
-	time.Sleep(200 * time.Millisecond)
 	return false
 }
 

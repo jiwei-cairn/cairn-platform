@@ -368,6 +368,9 @@ func (e *Engine) Close() {
 			// 该 worker 已停止
 		case <-deadline:
 			logx.Module("supervisor").Warn("等待服务停止超时，强制退出", "id", w.id, "name", w.defName())
+			// 不能就这么退出：这些服务进程会继续运行，下次启动被原样接回，
+			// 包括用户已手动停掉的。退出前把它们全部强制结束。
+			e.rt.KillAll()
 			goto done
 		}
 	}

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"time"
 
+	goruntime "runtime"
+
 	"github.com/jiwei-cairn/cairn-platform/internal/adapt"
 	"github.com/jiwei-cairn/cairn-platform/internal/api"
 	"github.com/jiwei-cairn/cairn-platform/internal/buildinfo"
@@ -64,6 +66,27 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	listen := *addr
+	if listen == "" {
+		// 默认仅绑定回环地址：V1 无认证，裸绑 0.0.0.0 意味着同网段任何主机
+		// 都能接管平台（安装/启停/上传）。需对外提供服务时须显式传 -addr，
+		// 并在网络层自行收敛访问范围。
+		listen = fmt.Sprintf("127.0.0.1:%d", settings.Get().Web.Port)
+	}
+	// 端口预绑定先于一切启动动作：端口被占用时下面直接退出，此时还没有
+	// 任何服务被拉起。反过来（先启动服务再监听）的话，退出后子进程成为孤儿
+	// 继续运行，下次启动会被原样接回，包括用户之前已手动停掉的那些。
+	ln, listenErr := net.Listen("tcp", listen)
+	if listenErr != nil {
+		logger.Error("监听失败", "addr", listen, "err", listenErr)
+		fmt.Fprintf(os.Stderr, "端口 %s 监听失败：%v\n"+
+			"  多为上次运行的残留实例占用。定位并结束它：\n%s",
+			listen, listenErr, portOwnerHint(listen))
+		_ = store.Close(db)
+		logx.Shutdown()
+		os.Exit(1)
+	}
+
 	// fork 真引擎装配（登记目录锚定数据根，而非进程 CWD）。
 	eng := supervisor.NewEngine(fork.New(config.RuntimeDir()), db)
 	server := api.New(db, settings, time.Now())
@@ -89,29 +112,7 @@ func main() {
 		return int64(settings.Get().LogQuota.ServicesTotalMB) << 20
 	})
 
-	listen := *addr
-	if listen == "" {
-		// 默认仅绑定回环地址：V1 无认证，裸绑 0.0.0.0 意味着同网段任何主机
-		// 都能接管平台（安装/启停/上传）。需对外提供服务时须显式传 -addr，
-		// 并在网络层自行收敛访问范围。
-		listen = fmt.Sprintf("127.0.0.1:%d", settings.Get().Web.Port)
-	}
 	httpSrv := &http.Server{Handler: web.Router(server)}
-
-	// 端口预绑定：失败时给出可操作的占用诊断（go run 的孤儿实例是常见元凶），
-	// 并走统一收尾链（引擎/DB/日志），而非 goroutine 内裸 os.Exit。
-	ln, listenErr := net.Listen("tcp", listen)
-	if listenErr != nil {
-		logger.Error("监听失败", "addr", listen, "err", listenErr)
-		fmt.Fprintf(os.Stderr,
-			"端口 %s 监听失败：%v\n"+
-				"  多为上次运行的残留实例占用。定位并结束它：\n"+
-				"    netstat -ano | findstr %s\n"+
-				"    taskkill /PID <上面查到的PID> /F\n", listen, listenErr, listen)
-		_ = store.Close(db)
-		logx.Shutdown()
-		os.Exit(1)
-	}
 	serveErr := make(chan error, 1)
 	go func() {
 		logger.Info("管理平台启动", "addr", listen, "runtime", "fork", "version", buildinfo.Version)
@@ -146,4 +147,15 @@ func main() {
 	}
 	logger.Info("平台已关闭", "version", buildinfo.Version)
 	logx.Shutdown()
+}
+
+// portOwnerHint 给出定位端口占用进程的命令（按操作系统）。
+func portOwnerHint(listen string) string {
+	_, port, _ := net.SplitHostPort(listen)
+	if goruntime.GOOS == "windows" {
+		return fmt.Sprintf("    netstat -ano | findstr :%s\n"+
+			"    taskkill /PID <上面查到的 PID> /F\n", port)
+	}
+	return fmt.Sprintf("    ss -ltnp | grep ':%s '\n"+
+		"    kill <上面查到的 PID>\n", port)
 }

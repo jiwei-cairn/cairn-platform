@@ -124,3 +124,46 @@ func TestEnforceQuota(t *testing.T) {
 		t.Fatal("回到配额内后不应继续删除较新备份")
 	}
 }
+
+// TestAttachUpdatesRotationPolicy 出口已存在时再次 Attach 要更新轮转参数：
+// 服务的日志策略可以在运行期间修改且不重启进程，新参数必须立即生效。
+func TestAttachUpdatesRotationPolicy(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CAIRN_ROOT", dir)
+
+	id := 9001
+	s := newSink(id, "svc-rotate", Policy{MaxSizeMB: 5, MaxBackups: 1}, dir)
+	mgrMu.Lock()
+	sinks[id] = s
+	mgrMu.Unlock()
+	t.Cleanup(func() {
+		mgrMu.Lock()
+		delete(sinks, id)
+		mgrMu.Unlock()
+		s.close()
+	})
+
+	current := func() (int, int) { return s.rotation() }
+	if size, backups := current(); size != 5 || backups != 1 {
+		t.Fatalf("初始参数应为 5/1，得到 %d/%d", size, backups)
+	}
+
+	// 同一服务带上新参数再次获取出口：必须返回同一个实例并更新参数。
+	again := Attach(id, "svc-rotate", Policy{MaxSizeMB: 64, MaxBackups: 7})
+	if again != s {
+		t.Fatal("再次获取应返回同一出口实例")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if size, backups := current(); size == 64 && backups == 7 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if size, backups := current(); size != 64 || backups != 7 {
+		t.Fatalf("新参数应已生效为 64/7，得到 %d/%d", size, backups)
+	}
+	if got := s.FilePath(); !strings.HasSuffix(got, "svc-9001.log") {
+		t.Fatalf("更新参数不应改变日志文件路径，得到 %s", got)
+	}
+}

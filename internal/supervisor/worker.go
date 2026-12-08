@@ -288,7 +288,8 @@ func (w *worker) doStop(reason string) {
 	if stopErr != nil {
 		w.eng.event("error", "stop", w.id, name, "停止失败: "+stopErr.Error())
 		w.transition(StateFailed, "error", "alert", "停止失败，进程可能仍在运行: %s", stopErr.Error())
-		w.signalStopDone()
+		// 不发停止完成信号：进程还活着，退出流程必须等到超时后强制结束它。
+		// 发了的话退出流程会把它当成「已停止」而直接放行。
 		return
 	}
 	w.transition(StateStopped, "info", "stop", "已停止: %s", reason)
@@ -608,6 +609,14 @@ func (w *worker) transition(to State, level, typ, msg string, args ...any) bool 
 		w.row.RestartTotal++
 		w.row.StartedAt = w.startedAt
 		w.row.ConsecutiveFailures = 0
+		// 启动验证通过 = 这是一次成功的启动：连续启动失败的计数从这次重新算。
+		// 不清零的话，服务稳定运行很久后的一次偶发崩溃会按历史累计次数退避，
+		// 或被很久以前的失败触发熔断。只在不限窗口（WindowSec=0）时才需要——
+		// 配了窗口的情况由 failAttempt 按时间过期。degraded 恢复不走这里（from=running/degraded）。
+		if from == StateStarting && w.pol.WindowSec <= 0 {
+			w.windowFails = 0
+			w.windowStart = time.Time{}
+		}
 	case StateStopped, StateFailed:
 		w.startedAt = time.Time{}
 		w.pid = 0

@@ -51,6 +51,16 @@ func terminateTree(u *unit) {
 
 func closeJob(uintptr) {}
 
+// killProcessTree 按进程号强杀整组（平台退出兜底）：受管进程经 setsid 自成
+// 进程组组长，向 -pid 发 SIGKILL 可覆盖它派生的全部子孙进程。
+func killProcessTree(pid int) {
+	if pid <= 0 {
+		return
+	}
+	_ = syscall.Kill(-pid, syscall.SIGKILL)
+	_ = syscall.Kill(pid, syscall.SIGKILL)
+}
+
 func killByPid(pid int) error {
 	if pid == 0 {
 		return nil
