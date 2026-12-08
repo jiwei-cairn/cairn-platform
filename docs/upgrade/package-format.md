@@ -48,10 +48,10 @@
 | # | 约束 | 校验时机 |
 |---|---|---|
 | Z1 | `manifest.json` **必须是 zip 中第一个条目** | 解包前（流式首读） |
-| Z2 | 条目路径**不得含 `..`**、不得以 `/` 或盘符开头 | 逐条目校验 |
+| Z2 | 条目路径**不得含 `..`**、不得以 `/` 或盘符开头；各路径段不得含 `:` `*` `?` `"` `<` `>` `\|`，不得以点或空格结尾，不得为 Windows 设备名（`CON`、`NUL` 等） | 解包前与解包时各校验一次 |
 | Z3 | 除 `manifest.json` 外，每个条目路径**必须在 `files[]` 中登记** | 解包后比对 |
 | Z4 | **不得含符号链接、硬链接、设备文件** | 解包时 |
-| Z5 | 解压总量 **≤ `totalSizeBytes`**（防 zip bomb） | 流式累计 |
+| Z5 | 解压后总量 **≤ 8 GiB**，文件数 **≤ 20000**（防 zip bomb）；`totalSizeBytes` 若填写须等于 `files[]` 各项之和 | 打开包时按清单判定 |
 | Z6 | 单文件路径长度 ≤ 255 字符 | 解包前 |
 
 > **Z1 的意义**：允许「先读清单 → 判断兼容性 → 再决定是否下载/解包」，避免无谓传输。
@@ -190,9 +190,8 @@
   //   ]
   //
   // 验签规则（按安装来源，见 §6）：
-  //   远程（OTA / 市场）：字段缺失或 null → 拒绝安装
-  //   本地包：字段缺失或 null → 放行（自研 / 第三方包）
-  //   带签名：一律须命中设置中导入的内容公钥并通过 ed25519 验证
+  //   远程（OTA / 市场）：必须带签名并命中设置中导入的内容公钥
+  //   本地包：不验签
 }
 ```
 
@@ -223,10 +222,10 @@
 ```
 1. 打开包 → 读第一条目 manifest.json
 2. 解析 JSON → 校验字段（schema/name/version/os/arch/entrypoint/files 完整性）
-2.5 内容验签（按安装来源）：
-      远程（OTA / 市场）且无签名 → 拒绝
-      本地包且无签名 → 放行
-      带签名：
+2.5 内容验签（按安装来源；是否验签由来源决定，不由包内容决定）：
+      远程（OTA / 市场）：无签名 → 拒绝
+      本地包：不验签，直接继续
+      远程带签名：
         a. 取出 signature，从 manifest 中剔除该字段
         b. 顶层键名字母序重新序列化为紧凑 JSON → 待验签字节
            （已发布包兼容旧口径：signature 置 null、嵌套键名递归排序）
@@ -237,7 +236,7 @@
 4. 校验 os / arch 与本机匹配
 5. 校验 version 符合语义化正则
 6. 逐条目：核对路径在 files[] 中、解压后比对 sha256 与 sizeBytes
-7. 校验解压总量 == totalSizeBytes
+7. 校验解压后各文件大小与清单一致，总量不超过上限
 8. 通过 → 进入部署流水线
 ```
 
@@ -278,7 +277,7 @@
 平台需支持把**已安装服务的当前状态**导出为 `.cairnpkg`：
 
 ```
-POST /api/services/{id}/export
+GET /api/services/{id}/export
   → 读取当前服务的：
       · 可执行文件与依赖（从 services/{name}/ 收集）
       · 配置文件（从 config/ 收集）
@@ -299,24 +298,22 @@ POST /api/services/{id}/export
 
 ---
 
-## 10. 校验错误码（建议）
+## 10. 校验失败时的返回
 
-| 码 | 含义 |
+当前实现未使用下表的错误码：接口按「HTTP 状态码 + 中文说明」返回（说明里指明是哪个字段或哪个文件不合规），下表仅作为失败原因的分类参考。
+
+| 原因 | 含义 |
 |---|---|
-| `PKG_SCHEMA_UNSUPPORTED` | schema 版本不被支持 |
-| `PKG_NOT_ZIP` | 不是有效 ZIP |
-| `PKG_MANIFEST_MISSING` | 缺少 manifest.json |
-| `PKG_MANIFEST_NOT_FIRST` | manifest.json 不是第一个条目 |
-| `PKG_FIELD_INVALID` | 字段格式非法（name/version/os/arch 等） |
-| `PKG_VERSION_NOT_SEMVER` | 版本号不符合语义化规范 |
-| `PKG_PLATFORM_MISMATCH` | os / arch 与本机不匹配 |
-| `PKG_FILE_UNLISTED` | 包内存在未登记的文件 |
-| `PKG_FILE_MISSING` | 清单登记的文件在包内缺失 |
-| `PKG_HASH_MISMATCH` | 文件 sha256 不符 |
-| `PKG_SIZE_MISMATCH` | 解压总量与 totalSizeBytes 不符 |
-| `PKG_PATH_TRAVERSAL` | 条目路径含 `..` 或绝对路径 |
-| `PKG_SYMLINK_REJECTED` | 包内含符号链接 |
-| `PKG_SIZE_EXCEEDED` | 超出 totalSizeBytes（zip bomb 防护） |
-| `PKG_SIGNATURE_REQUIRED` | 远程包（OTA / 市场）不带内容签名 |
-| `PKG_SIGNATURE_INVALID` | 签名验证失败，或未导入内容公钥 |
-| `PKG_PLATFORM_VERSION_TOO_LOW` | 低于 minPlatformVersion |
+| schema 不支持 | schema 版本不被支持 |
+| 不是 ZIP | 不是有效 ZIP |
+| 缺清单 | 缺少 manifest.json，或它不是第一个条目 |
+| 字段非法 | name / version / os / arch / entrypoint 等字段格式非法 |
+| 版本号不合规 | 版本号不符合语义化规范 |
+| 平台不匹配 | os / arch 与本机不匹配 |
+| 文件未登记 / 缺失 | 包内存在未登记的文件，或清单登记的文件缺失 |
+| 内容不符 | 文件 sha256 或大小与清单不符 |
+| 路径不合法 | 条目路径含 `..`、绝对路径、非法字符或 Windows 特殊名字 |
+| 超出上限 | 文件数或解压总量超过上限 |
+| 缺少签名 | 远程包（OTA / 市场）不带内容签名 |
+| 签名无效 | 签名验证失败，或未导入内容公钥 |
+| 平台版本过低 | 低于 minPlatformVersion |

@@ -132,7 +132,7 @@ flowchart TB
 为此平台已采取两项默认防线：
 
 1. **默认仅绑定 `127.0.0.1`**（回环地址）。需对外提供服务时必须显式传 `-addr`，并由使用者自行在网络层收敛访问范围（防火墙 / 反向代理 + 访问控制）。
-2. **出厂不预置任何升级服务端地址**（TFTP 为空 = OTA 未启用），避免误连内网地址。
+2. **出厂不预置远程服务器地址**（地址为空 = 远程安装未启用），避免误连内网地址。
 
 > 🚧 **切勿将本版本直接暴露在公网或不可信网络**。认证机制列入 M2 之前的必做项。
 
@@ -144,21 +144,25 @@ flowchart TB
 
 ```
 cairn-platform/
-├── main.go                    # 装配入口：logx → store → fork 引擎 → adapt → api → web
+├── main.go                    # 装配入口：store → 端口预绑定 → fork 引擎 → adapt → api → web
 ├── internal/
 │   ├── adapt/                 # 装配层适配器（supervisor → api，依赖方向控制）
-│   ├── api/                   # HTTP API：services / manifest（安装制）/ dashboard / settings / logs / upgrade
+│   ├── api/                   # HTTP API：服务定义 / 安装部署 / 市场 / 发布 / 配置文件 / 日志 / 设置 / 升级任务
 │   ├── buildinfo/             # 版本信息（构建期注入）
 │   ├── config/                # 配置类型、默认值、校验与数据根锚定（CAIRN_ROOT）
 │   ├── hostmetrics/           # 主机指标采集（CPU/内存/磁盘/网络，双平台）
 │   ├── logx/                  # 日志库：轮转 / gorm 集成 / sink / swap
+│   ├── pack/                  # .cairnpkg 包格式、清单校验、解包
 │   ├── runtime/               # 进程管理器抽象 + fork 实现（进程树管控 / 孤儿认领）
 │   ├── store/                 # SQLite 存储层（gorm）
-│   ├── supervisor/            # 监管引擎：九态状态机 / 依赖拓扑 / 健康探针 / 重启策略
+│   ├── supervisor/            # 监管引擎：八态状态机 / 依赖拓扑 / 健康探针 / 重启策略
+│   ├── svclog/                # 被管服务日志出口（环形缓冲 + 平台侧落盘轮转）
+│   ├── trust/                 # 内容签名验签（ed25519）
 │   └── web/                   # Web 路由 + 内嵌静态资源
 ├── configurations/            # 官方组态（场景方案层，按组态持续沉淀）
 └── docs/
-    └── architecture/          # 架构与设计文档
+    ├── architecture/          # 架构与设计文档
+    └── upgrade/               # 包格式、远程服务器与升级决策
 ```
 
 依赖方向：`adapt` 是唯一同时 import `api` 与 `supervisor` 的包，保证 `api` 与 `supervisor` 互不依赖；`runtime` 只回答「进程管理器能做什么」，健康、策略、依赖、版本全部在 `supervisor`。
@@ -167,19 +171,19 @@ cairn-platform/
 
 ## 🖥 运行环境
 
-**目标运行环境：Linux（amd64 / arm64）与 Windows（amd64）**，面向 IoT 边缘现场部署。
+**交付目标是 Linux（amd64 / arm64）**，面向 IoT 边缘现场部署。Windows（amd64）只用于开发验证（`go run` 或本机联调），不作为交付平台。
 
 | 环境 | 支持情况 |
 |---|---|
-| Linux + systemd | 生产目标（arm64 优先，amd64 同源）；平台自身注册 systemd 单元自守护 |
-| Windows（amd64） | 运行平台已支持：进程监管、指标采集、安装与升级链路均可用。**平台自守护（SCM 服务封装）尚未实现**，当前需前台或计划任务常驻 |
-| 开发机（Windows / Linux） | 真 fork 监管引擎可直接运行，跨平台代码路径一致（`_linux.go` / `_windows.go` 两套 build-tag 实现，暂不支持 macOS） |
+| Linux + systemd | 交付目标（arm64 优先，amd64 同源）；平台自身注册 systemd 单元自守护 |
+| Windows（amd64） | 仅开发验证：`go run .` 或本机运行，进程监管、指标采集、安装与升级链路可跑通；**不做平台自守护**（无 SCM 服务封装），不用于现场部署 |
+| 开发机（Linux） | 与交付环境代码路径一致，可直接运行 |
 
-平台自身不进自身纳管清单，其存活交由操作系统级守护（Linux systemd `Restart=always` / Windows SCM 服务待实现）。
+平台自身不进自身纳管清单，其存活交由操作系统级守护（Linux systemd `Restart=always`）。
 
 ### 跨平台差异（同一二进制，按 GOOS 编译）
 
-| 能力 | Linux | Windows |
+| 能力 | Linux（交付） | Windows（开发验证） |
 |---|---|---|
 | 进程树管控 | `setsid` + 进程组信号 | Job Object（`TerminateJobObject` 一次终结整树） |
 | 优雅停止 | 进程组 `SIGTERM` → 宽限 → `SIGKILL` | `CTRL_BREAK_EVENT` → 宽限 → `TerminateJobObject`（无控制台时直接硬杀） |
@@ -187,8 +191,7 @@ cairn-platform/
 | PID 复用防护 | `/proc/{pid}/stat` starttime | `GetProcessTimes` 进程创建时间 |
 | 主机指标（CPU/内存/磁盘） | `/proc` + `statfs` | `GetSystemTimes` / `GlobalMemoryStatusEx` / `GetDiskFreeSpaceExW` |
 | 进程指标（CPU/内存） | `/proc/{pid}` 差分（statm RSS） | `GetProcessTimes` / `GetProcessMemoryInfo`（工作集） |
-| 版本切换 | `current` 软链原子切换 | 无软链特权：`current.txt` + DB `Active` 权威 |
-| 平台自守护 | systemd 单元（`Restart=always`） | **待实现**：SCM 服务封装未落地 |
+| 平台自守护 | systemd 单元（`Restart=always`） | 无（仅开发验证） |
 
 > 平台自升级和 U 盘安装已取消，不再实现。失败的这一次部署仍会收回已换上的文件；换回更早版本要再上传那一版的包。
 
@@ -205,11 +208,10 @@ cairn-platform/
 │   ├── cairn.db                          ← SQLite 配置库（WAL）
 │   └── runtime/                          ← cairn-{id}.json 进程登记
 ├── services/                             ← 服务仓库（安装制统一落盘；os/arch 按本机平台自动展开）
-│   └── linux/{amd64|arm|arm64}/
-│       └── {name}/
-│           ├── {version}/bin/…           ← 安装产物
-│           ├── {version}/manifest.json
-│           └── current → {version}       ← 版本切换软链（Windows 用 current.txt + DB Active）
+│   └── linux/{amd64|arm64}/
+│       └── {name}/                       ← 一个服务一个目录（覆盖式升级，不保留多版本）
+│           ├── manifest.json
+│           └── bin/…                     ← 安装产物
 └── logs/                                 ← 平台日志轮转
 ```
 
@@ -227,18 +229,14 @@ cd cairn-platform
 **构建**（Makefile）：
 
 ```bash
-make linux          # Linux amd64/arm64 产物
-make windows        # Windows amd64 产物
+make linux          # Linux amd64/arm64 产物（交付物）
+make windows        # Windows amd64 产物（仅供开发验证）
 make all            # 全平台
 make run            # 本机直跑（真 fork 监管引擎；默认仅监听 127.0.0.1，加 -addr 对外）
-make vet            # 双平台编译校验（CI 红线）
+make vet            # 静态检查 + 双平台编译 + 单元测试
 ```
 
-Windows 用户也可不用 make，直接：
-
-```powershell
-go build -o dist\cairn.exe .
-```
+交叉编译目标只在当次构建命令里生效，不改写本机的 Go 环境设置。Windows 上没有 make 时可直接 `go run .`，或 `go build -o cairn.exe .`。
 
 **生产部署（Linux）**：
 
@@ -247,10 +245,10 @@ install -D dist/cairn-linux-arm64/cairn /opt/cairn/cairn
 cd /opt/cairn && ./cairn -addr :8090
 ```
 
-**生产部署（Windows）**：将 `cairn.exe` 注册为 Windows 服务后运行（SCM 封装待实现，当前可前台常驻）：
+**开发验证（Windows）**：本机直接运行，不用于现场部署：
 
 ```powershell
-dist\cairn-windows-amd64\cairn.exe -addr :8090
+go run . -addr 127.0.0.1:8090
 ```
 
 ### 数据根（data / logs / services 的落盘位置）
@@ -258,17 +256,17 @@ dist\cairn-windows-amd64\cairn.exe -addr :8090
 平台运行数据不依赖进程当前工作目录，按以下优先级锚定（`--root` 可显式覆盖）：
 
 1. `--root <目录>` 命令行标志
-2. `CAIRN_ROOT` 环境变量（**Windows 服务注册形态用这个**，服务无法传标志）
-3. 可执行文件所在目录（部署形态默认：`cairn[.exe]` 旁生成 `data/` `logs/` `services/`）
+2. `CAIRN_ROOT` 环境变量（无法传命令行标志的启动方式用这个）
+3. 可执行文件所在目录（部署形态默认：`cairn` 旁生成 `data/` `logs/` `services/`）
 4. 当前工作目录（仅 `go run` / `go test` 等开发形态兜底）
 
-> 这一点对 Windows 尤其关键：SCM 启动的服务工作目录默认为 `C:\Windows\System32`，若不锚定就会把数据库与日志静默写进系统目录（非管理员账户下还会直接失败）。
+> 由 systemd 启动时工作目录可能是系统目录，不锚定就会把数据库与日志写进不该写的地方。
 
 ### 核心概念
 
-- **安装制**：所有微服务（自研 + 开源）经「市场 / 本地包 + manifest.json 说明文档」安装进入平台，落盘 `services/{os}/{arch}/{name}/{version}`；平台只管理由平台安装的服务
-- **监管**：fork/exec 父子模型 + 九态状态机 + 健康探针（L1 存活 / L2 HTTP·TCP）+ 依赖拓扑编排，supervisor 引擎负责；平台崩溃经孤儿认领零中断恢复
-- **升级**：远程清单或本地包。下载、校验、换文件。远程包必须带内容签名（公钥在「设置 → 业务账户与内容公钥」导入，随 Hub 业务账户交付）；本地包允许无签名。这一次部署失败会收回；不会自动换回更早的版本。平台自身不通过这条管线升级。
+- **安装制**：所有微服务（自研 + 开源）经「市场 / 本地包 + manifest.json 说明文档」安装进入平台，落盘 `services/{os}/{arch}/{name}`；平台只管理由平台安装的服务
+- **监管**：fork/exec 父子模型 + 八态状态机 + 健康探针（L1 存活 / L2 HTTP·TCP）+ 依赖拓扑编排，supervisor 引擎负责；平台崩溃经孤儿认领零中断恢复
+- **升级**：远程清单或本地包。下载、校验、换文件。远程包必须带内容签名并通过设置里导入的内容公钥核验；本地包不验签，由使用者自行确认包的来源。这一次部署失败会收回；不会自动换回更早的版本。平台自身不通过这条管线升级。
 
 详细设计见 [docs/architecture/](./docs/architecture/)。
 
@@ -278,7 +276,7 @@ dist\cairn-windows-amd64\cairn.exe -addr :8090
 
 平台代码已完成自前身项目向积微 Cairn 的平台化整合，现已以积微 Cairn 的统一身份面向 IoT 场景。
 
-- [x] M1：supervisor fork 引擎 + 安装制 + Windows 平台补齐
+- [x] M1：supervisor fork 引擎 + 安装制（Linux 交付，Windows 开发验证）
 - [ ] M2：升级管线（远程清单 / 本地包）完整落地
 - [ ] M3：组态编排与总线
 - [ ] 首个开源 Release

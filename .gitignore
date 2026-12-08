@@ -11,7 +11,7 @@ services/
 *.db-wal
 
 # ---- 开发/测试临时目录（验证服务器根、演示包、E2E 残留）----
-# ota-root 不锚定根目录：devserver 可在任意 CWD 启动（默认相对路径）。
+# 不锚定根目录：可在任意 CWD 启动的辅助服务（默认相对路径）。
 ota-root/
 /demo-pkg/
 /otatest/

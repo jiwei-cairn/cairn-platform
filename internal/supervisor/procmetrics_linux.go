@@ -34,7 +34,7 @@ func procCPUMem(pid int) (cpuTimeSec, memMB float64) {
 	}
 	utime, _ := strconv.ParseFloat(fields[11], 64) // field14 → idx11 after ')'
 	stime, _ := strconv.ParseFloat(fields[12], 64) // field15 → idx12 after ')'
-	const clkTck = 100.0                            // Linux 默认 CLK_TCK
+	const clkTck = 100.0                           // Linux 默认 CLK_TCK
 	cpuTimeSec = (utime + stime) / clkTck
 
 	// /proc/{pid}/statm：field2 = RSS pages。

@@ -7,7 +7,7 @@
 > **本轮目标**：搭后端平台框架，支撑前端 UI 原型先行；本文给出包结构、契约冻结清单、
 > 状态机与 Runtime 抽象、mock 切换策略四个决策包，作为开发基线。
 >
-> **范围**：平台自升级和 U 盘安装已取消，不再实现。下文仍出现的 usb、OTG、平台自升级是当时的设计草稿，不是当前需求。一次部署失败时收回本次换上的文件，仍然保留。
+> **范围**：平台自升级和 U 盘安装已取消，不再实现。下文仍出现的 usb、OTG、平台自升级、mock 运行时是当时的设计草稿，不是当前需求。一次部署失败时收回本次换上的文件，仍然保留。目录结构与依赖方向以 §1.2、§1.3 的现状为准。
 
 ---
 
@@ -38,74 +38,74 @@
 
 ### 1.2 目录结构
 
+以下为当前代码的实际结构（以代码为准；本文后续章节保留的是设计推导过程，与现状不一致处以本节为准）。
+
 ```text
 cairn-platform/
 ├── main.go                       # 装配：唯一知道所有具体实现的层
 ├── go.mod                        # module github.com/jiwei-cairn/cairn-platform
-└── internal/
-    ├── config/                   # 五件套①：平台设置类型+默认值回落+校验
-    ├── store/                    # 五件套②：GORM 模型集中（models.go）+ AutoMigrate
-    ├── api/                      # 五件套③：REST 处理器 + facade 接口定义
-    │   ├── api.go                #   Server + SupervisorFacade/UpdateFacade/StatsSource + ok/fail
-    │   ├── service.go            #   服务定义 CRUD + 启停操作 + configfile
-    │   ├── dashboard.go          #   大盘聚合
-    │   ├── logs.go               #   日志快照/SSE/导出
-    │   ├── upgrade.go            #   升级检查/应用/进度/历史/回滚
-    │   ├── usb.go                #   U盘状态
-    │   ├── events.go             #   事件流水
-    │   └── settings.go           #   平台配置
-    ├── web/                      # 五件套④：chi 路由 + go:embed 静态 SPA
-    │   └── static/               #   js/{dash,service,log,update,settings}.js 五区块
-    ├── logx/                     # 五件套⑤：slog 三路 fanout（直接复用）
-    ├── buildinfo/                # 版本注入（复用）
-    ├── supervisor/               # ★ 监管引擎（对标 Gateway 的 internal/engine）
-    │   ├── supervisor.go         #   差量调谐（指纹策略，复用 Gateway 模式）
-    │   ├── worker.go             #   单服务监管循环：探针调度+重启决策+状态机
-    │   ├── graph.go              #   dependsOn DAG 校验（拒绝环）+ 拓扑序/逆序
-    │   └── health/               #   L2 探针实现：http / tcp
-    ├── runtime/                  # ★ 进程管理器抽象（平台级，非 supervisor 私有）
-    │   ├── runtime.go            #   接口 + UnitState 中立枚举 + 可选 ExitWatcher 能力接口
-    │   ├── fork/                 #   M1 实现：os/exec 直接 fork + Wait 事件 + 孤儿认领（含 Windows 降级分文件）
-    │   ├── systemd/              #   备选实现（未排期：需 cgroup 硬限等场景再评估）
-    │   └── fake/                 #   内存实现：单测桩 + UI 原型 mock（一物两用）
-    ├── update/                   # ★ 升级管线
-    │   ├── pipeline.go           #   验签→预检→暂停监管→staging→原子切换→验证→commit/回滚
-    │   ├── pack/                 #   统一包格式解析 + ed25519 验签 + sha256 校验
-    │   └── fetch/                #   获取通道（策略模式）：tftp.go / usb.go / manual.go
-    ├── collect/                  # ★ 采集统计：gopsutil 采样 + 环形缓冲 + 降采样落库
-    └── svcfg/                    #   被管服务配置文件管理：读/校验/备份/生效/历史
+├── internal/
+│   ├── config/                   # 平台设置类型 + 默认值回落 + 校验 + 数据根锚定
+│   ├── store/                    # GORM 模型集中（models.go）+ AutoMigrate + 设置存储
+│   ├── api/                      # REST 处理器 + facade 接口定义 + 升级/部署管线
+│   │   ├── api.go                #   Server + SupervisorFacade/StatsSource + ok/fail
+│   │   ├── services.go           #   服务定义 CRUD + 校验
+│   │   ├── configfile.go          #   被管服务配置文件：读 / 保存 / 恢复 / 生效
+│   │   ├── dashboard.go          #   大盘聚合
+│   │   ├── logs.go               #   日志快照 / SSE / 导出
+│   │   ├── upgrade.go            #   远程升级与本地安装入口 + 任务队列 + 下载
+│   │   ├── deploy.go             #   部署管线：验签 → 预检 → 停服 → 解包 → 换文件 → 启动
+│   │   ├── manifest.go           #   安装制与市场清单
+│   │   ├── market.go / publish.go / suite.go / export.go   # 市场 / 发布 / 组态 / 导出
+│   │   ├── upload.go             #   文件上传
+│   │   ├── trustlist.go          #   内容验签策略（按安装来源）
+│   │   ├── events.go             #   事件流水
+│   │   └── settings.go           #   平台配置
+│   ├── web/                      # chi 路由 + go:embed 静态 SPA
+│   │   └── static/               # 原生 JS（无构建工具）：总览 / 服务 / 市场 / 日志 / 设置
+│   ├── logx/                     # slog 多路输出：环形缓冲 / 轮转文件 / gorm 集成
+│   ├── buildinfo/                # 版本注入
+│   ├── hostmetrics/              # 主机指标采集（Linux / Windows 两套实现）
+│   ├── pack/                     # .cairnpkg 包格式、清单校验、解包、版本比较
+│   ├── trust/                    # 内容签名（ed25519）验签
+│   ├── supervisor/               # ★ 监管引擎
+│   │   ├── engine.go             #   差量调谐（指纹策略）+ 启停编排 + 孤儿认领初始化
+│   │   ├── worker.go             #   单服务监管循环：探针调度 + 重启决策 + 状态机
+│   │   ├── supervisor.go         #   八态状态与合法迁移表
+│   │   ├── graph.go              #   dependsOn DAG 校验（拒绝环）+ 拓扑序 / 逆序
+│   │   └── health/               #   L2 探针实现：http / tcp
+│   ├── runtime/                  # ★ 进程管理器抽象（平台级，非 supervisor 私有）
+│   │   ├── runtime.go            #   接口 + UnitState 中立枚举 + 可选能力接口
+│   │   └── fork/                 #   唯一实现：os/exec 直接 fork + Wait 事件 + 孤儿认领（Linux / Windows 分文件）
+│   ├── svclog/                   # 被管服务日志出口：环形缓冲 + 平台侧落盘轮转
+│   └── adapt/                    # 装配层：supervisor → api 的适配器与定义变更钩子
 ```
 
-命名说明：`supervisor` 对应需求 B 节（看门狗守护）；`update` 对应 E 节（OTA/OTG 同一管线）；
-`collect` 对应 C 节统计口径（Q1 已确认是性能指标而非能耗）；`svcfg` 是 service-config 缩写，对应 H 节。
+运行环境：交付目标是 Linux（amd64 / arm64）；Windows（amd64）只用于开发验证（`go run` / 本机联调），不作为交付平台，也不做平台自守护。
 
 ### 1.3 依赖方向（强约束）
 
 ```text
-main.go ──► 装配（store/logx/runtime 实现/supervisor/update/collect → 注入 api → web）
+main.go ──► 装配（store / runtime 实现 / supervisor → 经 adapt 注入 api → web）
 
 web ──► api ──┬─► store（读写定义与记录）
               ├─(SupervisorFacade)──► supervisor ──► runtime（抽象）+ health + store
-              ├─(UpdateFacade)─────► update ──► pack + fetch + store
-              └─(StatsSource)──────► collect ──► runtime（PID 注册表）+ gopsutil
+              ├─► pack + trust（包解析与验签）
+              └─(StatsSource)──────► supervisor（指标环形缓冲）
 
-update ──(窄接口 LifecycleCtrl)──► supervisor     # 单向：升级时暂停/恢复监管、启停受控
+adapt ──► api + supervisor        # 唯一同时 import 两者的包
 所有包 ──► logx、buildinfo
 ```
 
 规则清单（进 CI 检查，见 §5）：
 
-1. **严格单向**：web → api → 领域层（supervisor/update/collect/svcfg）→ store/runtime；
-   领域层严禁反向 import api/web。
-2. **api 只依赖 facade**：三个 facade 接口定义在 `api` 包内（Go 消费者接口惯例，同 Gateway
-   的 EngineFacade），具体实现由 main 装配注入——编译期保证 api 不知道引擎细节。
-3. **update → supervisor 单向**，且 update 内部以窄接口 `LifecycleCtrl`
-   （Pause/Resume/RestartAndWait/HealthWait）引用，便于 update 单测用桩。
-4. **collect 独立于 supervisor**：PID 从 runtime 的注册表取（fake 实现同样填充注册表），
-   采集周期调谐不触碰监管状态机；两者仅共享 store 与 runtime。
-5. **runtime 不含业务**：健康探针、重启策略、依赖门控全在 supervisor；
-   进程 fork/信号/认领细节全在 runtime/fork。互不越界。
-6. **零 nats import**（红线）；web/static 不引入构建工具、不内置 mock（§4）。
+1. **严格单向**：web → api → 领域层 → store / runtime；领域层严禁反向 import api / web。
+2. **api 只依赖 facade**：监管与统计两个接口定义在 `api` 包内，具体实现由 main 经 `adapt`
+   注入——编译期保证 api 不知道引擎细节。升级与部署管线直接在 `api` 包内执行，经
+   `SupervisorFacade` 停启服务，不另设 facade。
+3. **runtime 不含业务**：健康探针、重启策略、依赖门控全在 supervisor；
+   进程 fork / 信号 / 认领细节全在 runtime/fork。互不越界。
+4. **零 nats import**（红线）；web/static 不引入构建工具、不内置 mock（§4）。
 
 ### 1.4 各引擎如何挂进五件套
 
