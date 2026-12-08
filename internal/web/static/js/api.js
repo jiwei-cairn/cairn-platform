@@ -20,6 +20,14 @@ async function apiReq(path, opts) {
   return j.data;
 }
 function apiGet(p) { return apiReq(p); }
+/* apiGetWithHeaders 与 apiGet 相同，另外把响应头一并返回：个别接口把元信息
+   放在响应头里（如日志快照的续接点 X-Log-Cursor）。 */
+async function apiGetWithHeaders(p) {
+  const r = await fetch(API + p);
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || j.code) throw new ApiError(j.msg || ('HTTP ' + r.status), r.status, j);
+  return { data: j.data, headers: r.headers };
+}
 function apiPost(p, body) { return apiReq(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
 function apiPut(p, body) { return apiReq(p, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) }); }
 function apiDelete(p) { return apiReq(p, { method: 'DELETE' }); }

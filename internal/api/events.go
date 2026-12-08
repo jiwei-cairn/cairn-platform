@@ -24,7 +24,11 @@ func (s *Server) ListEvents(w http.ResponseWriter, r *http.Request) {
 		limit = v
 	}
 	var rows []store.EventLog
-	s.DB.Order("id desc").Limit(limit).Find(&rows)
+	if err := s.DB.Order("id desc").Limit(limit).Find(&rows).Error; err != nil {
+		// 读取出错不能当成「暂无事件」：否则数据库故障时页面显示一切正常。
+		fail(w, http.StatusInternalServerError, "读取事件失败: "+err.Error())
+		return
+	}
 	if len(rows) == 0 {
 		ok(w, []EventView{})
 		return

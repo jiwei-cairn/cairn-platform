@@ -37,11 +37,60 @@ type logFeed struct {
 }
 
 func logLineOf(e logx.Entry) LogLine {
-	return LogLine{Ts: e.Time.UnixMilli(), Level: e.Level, Service: e.Mod, Msg: e.Msg}
+	return LogLine{Seq: e.Seq, Ts: e.Time.UnixMilli(), Level: e.Level, Service: e.Mod, Msg: e.Msg}
 }
 
 func svcLineOf(name string, e svclog.Entry) LogLine {
-	return LogLine{Ts: e.Time.UnixMilli(), Level: e.Level, Service: name, Msg: e.Msg}
+	return LogLine{Seq: e.Seq, Ts: e.Time.UnixMilli(), Level: e.Level, Service: name, Msg: e.Msg}
+}
+
+// logCursor 是实时流的续接点：快照里每个日志源（按 service 字段区分）最后一行
+// 的序号。按来源分别记录，是因为各来源的序号各自从 1 开始。
+type logCursor map[string]uint64
+
+// cursorOf 从快照行里提取续接点：取每个来源最大的序号。
+func cursorOf(lines []LogLine) logCursor {
+	c := logCursor{}
+	for _, l := range lines {
+		if l.Seq > c[l.Service] {
+			c[l.Service] = l.Seq
+		}
+	}
+	return c
+}
+
+// after 判断一行是否位于续接点之后（应推送给客户端）。
+// 不在续接点里的来源整行放行：它是快照之后才出现的来源。
+func (c logCursor) after(l LogLine) bool {
+	last, ok := c[l.Service]
+	return !ok || l.Seq > last
+}
+
+// parseCursor 解析前端传来的续接点（since=service:seq，多个来源用逗号分隔）。
+func parseCursor(raw string) logCursor {
+	c := logCursor{}
+	for _, part := range strings.Split(raw, ",") {
+		service, seq, ok := strings.Cut(part, ":")
+		if !ok {
+			continue
+		}
+		n, err := strconv.ParseUint(seq, 10, 64)
+		if err != nil {
+			continue
+		}
+		c[service] = n
+	}
+	return c
+}
+
+// String 序列化续接点（与 parseCursor 对应）。
+func (c logCursor) String() string {
+	parts := make([]string, 0, len(c))
+	for service, seq := range c {
+		parts = append(parts, service+":"+strconv.FormatUint(seq, 10))
+	}
+	sort.Strings(parts) // 顺序稳定：EventSource 重连按同一 URL 重放
+	return strings.Join(parts, ",")
 }
 
 // relayFeed 把一种元素的订阅通道包一层转换（unsub 时回收转发协程）。
@@ -197,6 +246,7 @@ func (s *Server) serviceSink(id int) *svclog.Sink {
 /* ══════════════ 快照 / 实时流 / 导出 ══════════════ */
 
 // LogSnapshot GET /api/logs：日志快照（环形缓冲过滤，时间正序）。
+// 响应头部 X-Log-Cursor 是本次快照的续接点，实时流带上它只补快照之后的行。
 func (s *Server) LogSnapshot(w http.ResponseWriter, r *http.Request) {
 	feed, err := s.resolveLogFeed(r)
 	if err != nil {
@@ -228,6 +278,9 @@ func (s *Server) LogSnapshot(w http.ResponseWriter, r *http.Request) {
 		}
 		out = append(out, l)
 	}
+	// 续接点取自过滤前的完整快照：实时流只补「这批快照之后」的行，
+	// 按过滤后的结果算的话，被级别/关键字滤掉的行会在实时流里重新出现。
+	w.Header().Set("X-Log-Cursor", cursorOf(lines).String())
 	ok(w, out)
 }
 
@@ -239,20 +292,19 @@ func sseLine(l LogLine) string {
 
 // LogStream GET /api/logs/stream：SSE 实时流。
 //
-// since（unix 毫秒，可选）：初始转储跳过该时间戳（含）之前的缓冲行。前端
-// 先拉快照再开流，并把快照最新一行的时间戳带上——否则初始转储会把快照刚
-// 渲染过的行再发一遍，面板里同一条日志出现两次；EventSource 原生重连按
-// 同一 URL 重放，同样只补断线期间的增量。
+// cursor（可选，来自 GET /api/logs 响应头 X-Log-Cursor）：初始转储只推送续接点
+// 之后的行。前端先拉快照再开流并带上它——否则初始转储会把快照刚渲染过的行
+// 再发一遍，面板里同一条日志出现两次；EventSource 原生重连按同一 URL 重放，
+// 同样只补断线期间的增量。按序号而不是时间戳续接：时间戳只精确到毫秒，
+// 同一毫秒内的后续行会被漏掉。
 func (s *Server) LogStream(w http.ResponseWriter, r *http.Request) {
 	feed, err := s.resolveLogFeed(r)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	since := int64(0)
-	if v, err := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64); err == nil && v > 0 {
-		since = v
-	}
+	cursor := parseCursor(r.URL.Query().Get("cursor"))
+	haveCursor := r.URL.Query().Has("cursor")
 	flusher, ok2 := w.(http.Flusher)
 	if !ok2 {
 		fail(w, http.StatusInternalServerError, "流式响应不可用")
@@ -262,16 +314,17 @@ func (s *Server) LogStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-cache")
 	w.Header().Set("X-Accel-Buffering", "no")
 
+	// 先订阅再读缓冲区：反过来「读完缓冲区 → 订阅之前」到达的行会整行丢失。
+	// 先订阅的话，重叠的行由续接点滤掉。
+	ch, unsub := feed.subscribe()
+	defer unsub()
 	for _, l := range feed.recent() {
-		if since > 0 && l.Ts <= since {
+		if haveCursor && !cursor.after(l) {
 			continue
 		}
 		fmt.Fprint(w, sseLine(l))
 	}
 	flusher.Flush()
-
-	ch, unsub := feed.subscribe()
-	defer unsub()
 	heartbeat := time.NewTicker(25 * time.Second)
 	defer heartbeat.Stop()
 	ctx := r.Context()

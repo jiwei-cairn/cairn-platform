@@ -157,6 +157,75 @@ func configFileBlob(path string) datatypesJSON {
 	})
 }
 
+// maxServiceBytes 服务定义保存请求体上限。
+const maxServiceBytes = 1 << 20
+
+// dedupInts 去掉重复值，保持首次出现的顺序。
+func dedupInts(in []int) []int {
+	if len(in) == 0 {
+		return in
+	}
+	seen := make(map[int]struct{}, len(in))
+	out := in[:0]
+	for _, v := range in {
+		if _, ok := seen[v]; ok {
+			continue
+		}
+		seen[v] = struct{}{}
+		out = append(out, v)
+	}
+	return out
+}
+
+// policyNumRules 是三个策略配置里数值字段的取值范围（含两端）。
+// 读取时小于等于 0 的值会回落默认值，所以负数不会造成异常；但保存时放行的话，
+// 用户填的值不会生效却提示「已保存」，这里改为明确拒绝并指出是哪个字段。
+var policyNumRules = map[string][]struct {
+	Field string
+	Min   int
+	Max   int
+}{
+	"restartPolicy": {
+		{"periodicSec", 3, 86400}, {"maxRetries", 0, 100000}, {"windowSec", 0, 86400},
+		{"backoffBase", 1, 3600}, {"backoffMax", 1, 86400},
+	},
+	"healthCheck": {
+		{"intervalSec", 1, 3600}, {"timeoutSec", 1, 300}, {"readyHoldSec", 0, 3600},
+		{"failuresThreshold", 1, 100}, {"recoverThreshold", 1, 100}, {"degradedRestartSec", 1, 86400},
+	},
+	"logPolicy": {
+		{"maxSizeMB", 1, 4096}, {"maxBackups", 1, 100},
+	},
+}
+
+// checkPolicyNumbers 校验策略配置里数值字段的取值范围；全部合规返回空串，
+// 否则返回第一条不合规的说明。空内容与 null 跳过。
+func checkPolicyNumbers(section string, raw []byte) string {
+	if len(raw) == 0 || string(raw) == "null" {
+		return ""
+	}
+	// 配置里还有非数值字段（如 restartPolicy.mode），按整体读成数字表会失败，
+	// 所以只取规则里列出的字段逐个读。
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return "" // 结构问题由各自的 accept* / ParsePolicy 处理
+	}
+	for _, rule := range policyNumRules[section] {
+		v, ok := fields[rule.Field]
+		if !ok || string(v) == "null" {
+			continue
+		}
+		var n int
+		if json.Unmarshal(v, &n) != nil {
+			return fmt.Sprintf("%s.%s 必须是整数", section, rule.Field)
+		}
+		if n < rule.Min || n > rule.Max {
+			return fmt.Sprintf("%s.%s 需在 %d–%d 之间", section, rule.Field, rule.Min, rule.Max)
+		}
+	}
+	return ""
+}
+
 // acceptRestartPolicy 只接受当前两种模式。存量库里的 always/onFailure
 // 由 supervisor.ParsePolicy 在读取时折成 backoff，这里拒绝新写入。
 func acceptRestartPolicy(raw []byte) error {
@@ -197,6 +266,8 @@ func coerceRestartPolicy(raw []byte) []byte {
 // id==0 视为新建；更新保留 CreatedAt；dependsOn 引用与环检测返回 400。
 func (s *Server) SaveService(w http.ResponseWriter, r *http.Request) {
 	var p servicePayload
+	// 请求体上限：平台无登录认证，不设上限的话任何能连到端口的人都可用超大请求占内存。
+	r.Body = http.MaxBytesReader(w, r.Body, maxServiceBytes)
 	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 		fail(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
 		return
@@ -235,6 +306,17 @@ func (s *Server) SaveService(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// 三个策略配置里的数值逐项检查范围，不合法时指出具体字段。
+	for section, raw := range map[string]json.RawMessage{
+		"restartPolicy": p.RestartPolicy, "healthCheck": p.HealthCheck, "logPolicy": p.LogPolicy,
+	} {
+		if msg := checkPolicyNumbers(section, raw); msg != "" {
+			fail(w, http.StatusBadRequest, msg)
+			return
+		}
+	}
+	// dependsOn 去重（保持原有顺序）：重复引用会让依赖图与展示里的计数失真。
+	p.DependsOn = dedupInts(p.DependsOn)
 	// 名称唯一性。
 	var conflict store.Service
 	if err := s.DB.First(&conflict, "name = ? AND id <> ?", p.Name, p.ID).Error; err == nil {

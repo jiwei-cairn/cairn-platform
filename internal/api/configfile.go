@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
@@ -275,8 +276,11 @@ func (s *Server) PutConfigfile(w http.ResponseWriter, r *http.Request) {
 	// P1-2 定案：保存不留档（无 .bak）——唯一的备份是 lastgood 快照，
 	// 由服务启动验证通过时固化。改坏了靠「恢复」回最后正常配置。
 
-	// 原子写。
-	if err := writeFileAtomicPath(abs, []byte(req.Content), cur.Mode().Perm()); err != nil {
+	// 原子写（按文件加锁：与恢复、启动成功后的快照固化串行）。
+	unlock := lockConfigFile(abs)
+	err = writeFileAtomicPath(abs, []byte(req.Content), cur.Mode().Perm())
+	unlock()
+	if err != nil {
 		fail(w, http.StatusInternalServerError, "保存失败: "+err.Error())
 		return
 	}
@@ -319,7 +323,10 @@ func (s *Server) RestoreConfigfile(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if err := writeFileAtomicPath(abs, raw, cur.Mode().Perm()); err != nil {
+	unlock := lockConfigFile(abs)
+	err = writeFileAtomicPath(abs, raw, cur.Mode().Perm())
+	unlock()
+	if err != nil {
 		fail(w, http.StatusInternalServerError, "恢复失败: "+err.Error())
 		return
 	}
@@ -329,8 +336,13 @@ func (s *Server) RestoreConfigfile(w http.ResponseWriter, r *http.Request) {
 		fmt.Sprintf("配置已恢复为最后正常版本：%s（%d 字节）", rel, len(raw)))
 
 	// 生效：与「保存」同语义——写完即重启（配置在进程启动时读取）。
-	if s.Supervisor == nil {
-		ok(w, map[string]any{"restored": true, "restarted": false, "note": "已写回配置；监管引擎未装配，未重启"})
+	// 已取消纳管的服务不重启：它的语义是「不运行」，恢复只写回文件。
+	if s.Supervisor == nil || !def.Enabled {
+		note := "已写回配置；监管引擎未装配，未重启"
+		if !def.Enabled {
+			note = "已写回配置；服务已取消纳管，未重启"
+		}
+		ok(w, map[string]any{"restored": true, "restarted": false, "note": note})
 		return
 	}
 	if !s.Supervisor.Restart(def.ID) {
@@ -476,7 +488,10 @@ func (s *Server) SnapshotLastgood(serviceID int, name string) {
 		return
 	}
 	dst := lastgoodPath(abs)
-	if err := writeFileAtomicPath(dst, raw, st.Mode().Perm()); err != nil {
+	unlock := lockConfigFile(dst)
+	err = writeFileAtomicPath(dst, raw, st.Mode().Perm())
+	unlock()
+	if err != nil {
 		logx.Module("api").Warn("lastgood 快照写入失败", "svc", name, "err", err)
 		return
 	}
@@ -504,23 +519,48 @@ func isTextContent(raw []byte) bool {
 	return float64(ctrl)/float64(len(sample)) < 0.05
 }
 
-// writeFileAtomicPath 原子写（.tmp + rename），保留原文件权限。
+// cfgFileLocks 配置文件写入的按路径锁：同一个文件的保存、恢复与启动成功后的
+// 快照固化可能同时发生，串行执行才不会互相覆盖。
+var cfgFileLocks sync.Map // path → *sync.Mutex
+
+func lockConfigFile(path string) func() {
+	mu, _ := cfgFileLocks.LoadOrStore(path, &sync.Mutex{})
+	m := mu.(*sync.Mutex)
+	m.Lock()
+	return m.Unlock
+}
+
+// writeFileAtomicPath 原子写（同目录随机临时名 + rename），保留原文件权限。
+//
+// 调用方须持有该文件的锁（lockConfigFile）。
 //
 // Linux 注意：os.WriteFile 的 perm 会被进程 umask 削减（如 umask 022 把 0666
 // 变成 0644），而 rename 后新文件的权限就取自临时文件——因此必须显式 Chmod
 // 复原为原文件权限，否则保存一次就把 0640 的报告类配置降级为 0644（可能
 // 造成敏感项被同机其他用户读取）。Windows 上 chmod 是无害空操作。
 func writeFileAtomicPath(path string, data []byte, perm os.FileMode) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, perm); err != nil {
+	// 临时文件名带随机后缀：固定为 path+".tmp" 的话，两次同时写同一个文件会
+	// 写到同一个临时文件上，后写者覆盖先写者的内容。
+	tmp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
 		return err
 	}
 	// umask 补偿：显式设定目标权限（失败不阻断——保存成功优先）。
-	if err := os.Chmod(tmp, perm); err != nil {
-		logx.Module("api").Warn("调整临时文件权限失败（可能受 umask 影响）", "path", tmp, "perm", perm.String(), "err", err)
+	if err := os.Chmod(tmpPath, perm); err != nil {
+		logx.Module("api").Warn("调整临时文件权限失败（可能受 umask 影响）", "path", tmpPath, "perm", perm.String(), "err", err)
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
 		return err
 	}
 	return nil

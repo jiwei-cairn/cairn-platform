@@ -89,7 +89,10 @@ type StatsSource interface {
 }
 
 // LogLine 是日志中心的一条行对象。
+// Seq 是该行在所属日志源里的递增序号：快照记下最后一行的 (source, seq)，
+// 实时流据此只补之后的行。只按时间戳续接会漏掉同一毫秒内的后续行。
 type LogLine struct {
+	Seq     uint64 `json:"seq"`
 	Ts      int64  `json:"ts"`
 	Level   string `json:"level"`
 	Service string `json:"service"`

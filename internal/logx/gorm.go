@@ -48,18 +48,19 @@ func (l *gormLogger) Error(ctx context.Context, msg string, data ...any) {
 	}
 }
 
+// Trace 记录 SQL 执行结果。语句内容只在出错时保留：慢查询只记耗时与行数——
+// 设置表的语句参数里含账户口令，一次慢写入就会把它写进日志文件、日志页面和导出包。
 func (l *gormLogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
 	if l.level <= gormlogger.Silent {
 		return
 	}
 	elapsed := time.Since(begin)
-	sql, rows := fc()
 	switch {
 	case err != nil && l.level >= gormlogger.Error && !errors.Is(err, gorm.ErrRecordNotFound):
+		sql, rows := fc()
 		l.log.ErrorContext(ctx, "SQL 执行出错", "err", err, "elapsed", elapsed.String(), "rows", rows, "sql", sql)
 	case elapsed > l.slowThreshold && l.level >= gormlogger.Warn:
-		l.log.WarnContext(ctx, "SQL 慢查询", "threshold", l.slowThreshold.String(), "elapsed", elapsed.String(), "rows", rows, "sql", sql)
-	case l.level >= gormlogger.Info:
-		l.log.InfoContext(ctx, "SQL", "elapsed", elapsed.String(), "rows", rows, "sql", sql)
+		_, rows := fc()
+		l.log.WarnContext(ctx, "SQL 慢查询", "threshold", l.slowThreshold.String(), "elapsed", elapsed.String(), "rows", rows)
 	}
 }

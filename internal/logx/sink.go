@@ -12,6 +12,9 @@ import (
 // Msg 为「消息文本 + k=v 属性」拼接（mod 属性除外，单独进 Mod 字段），
 // 否则 HTTP 行只剩一句 "HTTP"、错误行丢了 err，前端拿不到任何诊断信息。
 type Entry struct {
+	// Seq 是本条日志在缓冲区里的递增序号：快照与实时流共用它做续接点。
+	// 只按时间戳续接会漏掉同一毫秒内的后续行。
+	Seq   uint64    `json:"seq"`
 	Time  time.Time `json:"time"`
 	Level string    `json:"level"`
 	Mod   string    `json:"mod"`
@@ -23,6 +26,7 @@ type ringSink struct {
 	mu   sync.RWMutex
 	buf  []Entry
 	size int
+	seq  uint64
 	subs map[chan Entry]struct{}
 }
 
@@ -49,6 +53,8 @@ func (s *ringSink) resize(size int) {
 // push 追加一条日志：超出容量丢弃最旧，并非阻塞地广播给订阅者。
 func (s *ringSink) push(e Entry) {
 	s.mu.Lock()
+	s.seq++
+	e.Seq = s.seq
 	s.buf = append(s.buf, e)
 	if len(s.buf) > s.size {
 		s.buf = s.buf[len(s.buf)-s.size:]

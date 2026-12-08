@@ -55,7 +55,7 @@ const state = {
   log: {
     es: null, lines: [], paused: false, pendingCount: 0,
     serviceFilter: '', keyword: '', levelFilter: '', connected: false, pendingService: '',
-    reconnectAttempts: 0, truncated: false, needRebuild: false, lastTs: 0,
+    reconnectAttempts: 0, truncated: false, needRebuild: false, cursor: '',
   },
   /* 升级 */
   update: {

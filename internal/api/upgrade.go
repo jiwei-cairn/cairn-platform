@@ -171,8 +171,28 @@ func (m *taskManager) Submit(mode, source, name, from, to string, run func(ctx c
 		t.Error = "升级队列已满，请稍后重试"
 		t.UpdatedAt = time.Now()
 		m.mu.Unlock()
+		// 被拒的任务不经过 worker，没人替它触发 sweep：队列此后再无任务的话
+		// 它会永久留在内存里（连同闭包捕获的 Server）。到期自己清理一次。
+		m.evictAfterRetention(t.ID)
 	}
 	return snapshotTask(t)
+}
+
+// evictAfterRetention 在保留期过后删除指定任务（仅限已结束的）。
+func (m *taskManager) evictAfterRetention(id string) {
+	time.AfterFunc(taskRetention, func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if t, ok := m.tasks[id]; ok && (t.Phase == PhaseSuccess || t.Phase == PhaseFailed) {
+			delete(m.tasks, id)
+			for i, x := range m.order {
+				if x == id {
+					m.order = append(m.order[:i], m.order[i+1:]...)
+					break
+				}
+			}
+		}
+	})
 }
 
 // evictLocked 淘汰超出上限的「已结束且已过保留期」任务（调用方须持锁）。
@@ -489,6 +509,9 @@ func (s *Server) runOtaTask(ctx context.Context, t *upgradeTask, entry *pack.Ind
 	if err != nil {
 		return fmt.Errorf("下载失败: %w", err)
 	}
+	// 下载的包用后即清（含失败路径）：否则每次升级都在数据盘上永久留下
+	// 一份安装包，长期运行会持续占用空间。
+	defer func() { _ = os.Remove(pkgPath) }()
 	return s.runDeployPipeline(ctx, t, pkgPath, "ota")
 }
 
@@ -795,6 +818,7 @@ func (s *Server) UpgradeLocal(w http.ResponseWriter, r *http.Request) {
 	}
 	pkgPath := filepath.Join(stageDir, "pkg.cairnpkg")
 	if err := copyReaderToFile(src, pkgPath, fh.Size); err != nil {
+		_ = os.RemoveAll(stageDir) // 读取中断也要回收暂存目录
 		fail(w, http.StatusInternalServerError, "暂存失败: "+err.Error())
 		return
 	}

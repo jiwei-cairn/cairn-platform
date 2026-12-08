@@ -47,6 +47,8 @@ const (
 // Entry 是一条被管服务日志（Msg 为服务的原始输出行，Time/Level 为平台侧
 // 接收时间与推断级别——stdout 纯文本没有结构化时间戳/级别，只能附加）。
 type Entry struct {
+	// Seq 是本条日志在环形缓冲里的递增序号：快照与实时流共用它做续接点。
+	Seq   uint64
 	Time  time.Time
 	Level string // INFO | DEBUG | WARN | ERROR
 	Msg   string
@@ -92,6 +94,8 @@ type Sink struct {
 	quit  chan struct{}
 	done  chan struct{}
 	drops atomic.Int64
+	// seq 已写入环形缓冲的日志条数，作为条目的递增序号（ingest 持锁递增）。
+	seq uint64
 
 	// repolicy 运行中更新轮转参数的指令通道（由落盘协程消费）。
 	repolicy chan Policy
@@ -147,7 +151,8 @@ func (s *Sink) ingest(line string, now time.Time) string {
 	if len(line) > MaxLineBytes {
 		line = line[:MaxLineBytes] + "…（单行已截断）"
 	}
-	e := Entry{Time: now, Level: inferLevel(line), Msg: line}
+	s.seq++
+	e := Entry{Seq: s.seq, Time: now, Level: inferLevel(line), Msg: line}
 	s.ring = append(s.ring, e)
 	if len(s.ring) > RingLines {
 		s.ring = s.ring[len(s.ring)-RingLines:]

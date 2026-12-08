@@ -73,7 +73,7 @@ function openLogStream() {
   state.log.lines = [];
   state.log.pendingCount = 0;
   state.log.truncated = false;
-  state.log.lastTs = 0;
+  state.log.cursor = '';
   logView.rendered = 0;
   setLogLed('off');
   setText('log-conn-text', '连接中…');
@@ -81,9 +81,12 @@ function openLogStream() {
   updatePauseBadge();
   updateLogBufferInfo();
   const query = '/logs?service=' + encodeURIComponent(svc) + '&limit=200';
-  apiGet(query).then(rows => {
+  apiGetWithHeaders(query).then(res => {
     if (seq !== logStreamSeq) return; // 已切换到新流/已离开区块，丢弃过期快照
-    handleLogSnapshot(rows || []);
+    handleLogSnapshot(res.data || []);
+    /* 续接点由服务端给出（每个日志源最后一行的序号）：实时流从它之后开始补，
+       同一毫秒内的后续行不会漏，快照里已有的行也不会重复。 */
+    state.log.cursor = (res.headers && res.headers.get('X-Log-Cursor')) || '';
     startLogStream(svc);
   }).catch(() => {
     if (seq !== logStreamSeq) return;
@@ -94,10 +97,10 @@ function openLogStream() {
 }
 function startLogStream(svc) {
   // svc 为空（"全部服务"）即平台自身日志流：后端对 "" 与 "platform" 一视同仁。
-  // since=快照最新时间戳：初始转储只补快照之后的增量；EventSource 原生重连
+  // cursor=快照续接点（服务端给出）：初始转储只补快照之后的增量；EventSource 原生重连
   // 按同一 URL 重放，同样只补断线期间的增量，不会重复已渲染的行。
-  const since = state.log.lastTs ? '&since=' + state.log.lastTs : '';
-  const es = new EventSource('/api/logs/stream?service=' + encodeURIComponent(svc) + since);
+  const cursor = state.log.cursor ? '&cursor=' + encodeURIComponent(state.log.cursor) : '';
+  const es = new EventSource('/api/logs/stream?service=' + encodeURIComponent(svc) + cursor);
   state.log.es = es;
   state.log.lastEventAt = Date.now();
   es.onopen = () => { setLogConnected(); };
@@ -117,9 +120,6 @@ function startLogStream(svc) {
 }
 function handleLogSnapshot(rows) {
   state.log.lines = rows.slice(-logBufferMax());
-  /* 快照最新一行时间戳：开流时作为 since 传给后端，流的初始转储只发更新的行，
-     避免快照 + 初始转储把同一批行渲染两遍（此前每条日志都会出现两次）。 */
-  state.log.lastTs = rows.length ? (rows[rows.length - 1].ts || 0) : 0;
   logView.rendered = 0;
   state.log.needRebuild = false;
   if (state.log.reconnectAttempts > 0) {
