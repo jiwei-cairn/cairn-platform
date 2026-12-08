@@ -49,7 +49,7 @@ func testManifest() *pack.Manifest {
 }
 
 // TestVerifySignatureBySource 验签策略守卫：
-// 远程（OTA/市场）无签名拒绝；本地无签名放行；带签名必须命中设置中导入的公钥。
+// 远程（OTA/市场）必须带签名且命中设置中导入的公钥；本地包不验签。
 func TestVerifySignatureBySource(t *testing.T) {
 	s := newTestServer(t)
 	pub, priv, err := ed25519.GenerateKey(nil)
@@ -66,13 +66,17 @@ func TestVerifySignatureBySource(t *testing.T) {
 		t.Fatalf("本地包无签名应放行: %v", err)
 	}
 
-	// 带签名但未导入公钥：拒绝并提示导入。
+	// 远程带签名但未导入公钥：拒绝并提示导入。
 	signManifestForTest(t, m, priv, "content-test")
-	if err := verifyContentSignatureDB(s.DB, m, false); err == nil {
-		t.Fatal("带签名而未导入公钥应拒绝")
+	if err := verifyContentSignatureDB(s.DB, m, true); err == nil {
+		t.Fatal("远程包带签名而未导入公钥应拒绝")
+	}
+	// 本地包不验签：未导入公钥也放行。
+	if err := verifyContentSignatureDB(s.DB, m, false); err != nil {
+		t.Fatalf("本地包不应验签: %v", err)
 	}
 
-	// 导入公钥后：远程/本地均通过。
+	// 导入公钥后：远程通过。
 	app := s.Settings.Get()
 	app.OTA.ContentKeyID = "content-test"
 	app.OTA.ContentPublicKey = base64.StdEncoding.EncodeToString(pub)
@@ -82,11 +86,8 @@ func TestVerifySignatureBySource(t *testing.T) {
 	if err := verifyContentSignatureDB(s.DB, m, true); err != nil {
 		t.Fatalf("导入公钥后远程包应通过: %v", err)
 	}
-	if err := verifyContentSignatureDB(s.DB, m, false); err != nil {
-		t.Fatalf("导入公钥后本地包应通过: %v", err)
-	}
 
-	// 公钥不匹配：拒绝。
+	// 公钥不匹配：远程拒绝；本地不受影响。
 	otherPub, _, err := ed25519.GenerateKey(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -97,5 +98,8 @@ func TestVerifySignatureBySource(t *testing.T) {
 	}
 	if err := verifyContentSignatureDB(s.DB, m, true); err == nil {
 		t.Fatal("公钥不匹配应拒绝")
+	}
+	if err := verifyContentSignatureDB(s.DB, m, false); err != nil {
+		t.Fatalf("公钥不匹配时本地包仍应放行: %v", err)
 	}
 }

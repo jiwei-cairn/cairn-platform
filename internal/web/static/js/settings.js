@@ -55,6 +55,11 @@ function secretTyped(id) {
   const e = el(id);
   return (e && e.dataset.masked === '1') ? '' : val(id);
 }
+/* hasStoredSecret 读取视图只返回是否已设置（hasPassword / hasPublicKey），不返回原值。 */
+function hasStoredSecret(field) {
+  const ota = (state.settings && state.settings.ota) || {};
+  return field === 'ota.password' ? !!ota.hasPassword : !!ota.hasPublicKey;
+}
 
 function getPath(obj, path) { return path.split('.').reduce((o, k) => (o == null ? undefined : o[k]), obj); }
 function setPath(obj, path, v) {
@@ -110,8 +115,8 @@ function fillSettingsForm(st) {
   SET_TEXT.forEach(([path, id]) => setVal(id, getPath(st, path) ?? ''));
   SET_SELECT.forEach(([path, id]) => setVal(id, getPath(st, path) ?? ''));
   SET_BOOL.forEach(([path, id]) => setChecked(id, !!getPath(st, path)));
-  fillSecret('set-ota-password', !!(st.ota && st.ota.password), '');
-  fillSecret('set-ota-pubkey', !!(st.ota && st.ota.contentPublicKey), 'MCowBQYDK2VwAyEA…');
+  fillSecret('set-ota-password', !!(st.ota && st.ota.hasPassword), '');
+  fillSecret('set-ota-pubkey', !!(st.ota && st.ota.hasPublicKey), 'MCowBQYDK2VwAyEA…');
   clearSetInvalid();
 }
 
@@ -128,14 +133,11 @@ function collectSettings() {
   SET_SELECT.forEach(([path, id]) => setPath(out, path, val(id)));
   SET_BOOL.forEach(([path, id]) => setPath(out, path, checked(id)));
   const typedPass = secretTyped('set-ota-password');
-  const stored = (state.settings && state.settings.ota) || {};
-  if (typedPass) out.ota.password = typedPass;
-  else if (stored.password) out.ota.password = stored.password; // 口令框未动：保留原口令，不随用户名变化而清空
-  else out.ota.password = '';
+  /* 口令框未动：不提交口令，服务端保留原值（读取视图不下发原值）。 */
+  out.ota.password = typedPass;
   const typedPub = secretTyped('set-ota-pubkey');
-  if (typedPub) setPath(out, 'ota.contentPublicKey', typedPub);
-  else if (out.ota.contentKeyId && out.ota.contentKeyId === (stored.contentKeyId || '') && stored.contentPublicKey) setPath(out, 'ota.contentPublicKey', stored.contentPublicKey);
-  else setPath(out, 'ota.contentPublicKey', '');
+  /* 公钥框未动：不提交公钥，服务端保留原值。 */
+  setPath(out, 'ota.contentPublicKey', typedPub);
   return out;
 }
 function validateSettings(s) {
@@ -152,10 +154,11 @@ function validateSettings(s) {
     add(idOf('ota.serverUrl'), '必须是 http:// 或 https:// 开头的基址（不含 /cairn 路径与尾斜杠）');
   }
   const otaUser = String(s.ota.username || '').trim();
-  const otaPass = String(s.ota.password || '');
+  /* 口令/公钥未改动时不会出现在提交内容里，成对校验按「是否已保存」判断。 */
+  const otaPass = String(s.ota.password || '') || (hasStoredSecret('ota.password') ? SECRET_MASK : '');
   if ((otaUser !== '') !== (otaPass !== '')) add(idOf('ota.username'), '用户名和口令需要一起填写');
   const keyId = String(s.ota.contentKeyId || '').trim();
-  const pubKey = String(s.ota.contentPublicKey || '').trim();
+  const pubKey = String(s.ota.contentPublicKey || '') || (hasStoredSecret('ota.contentPublicKey') ? SECRET_MASK : '');
   if ((keyId !== '') !== (pubKey !== '')) add(idOf('ota.contentKeyId'), '钥匙编号和内容公钥需要一起填写');
   if (!(s.ota.timeoutSec >= 5 && s.ota.timeoutSec <= 120)) add(idOf('ota.timeoutSec'), 'OTA 超时需在 5–120 秒');
   const port = (p, label) => { if (!(s[p.split('.')[0]] && s[p.split('.')[0]][p.split('.')[1]] >= 1 && s[p.split('.')[0]][p.split('.')[1]] <= 65535)) add(idOf(p), label + '需在 1–65535 之间'); };
@@ -192,14 +195,19 @@ async function saveSettings() {
     return;
   }
   const btn = el('set-save');
+  /* 替换已保存的内容公钥须输入当前口令确认（服务端校验）。 */
+  if (s.ota.contentPublicKey && hasStoredSecret('ota.contentPublicKey')) {
+    const confirmPass = await promptSecret('修改内容公钥', '替换已保存的内容公钥。请输入当前 Hub 口令确认：');
+    if (confirmPass === null) return;
+    s.currentPassword = confirmPass;
+  }
   btnBusy(btn, '保存中…');
   try {
     const res = await apiPut('/settings', s);
-    state.settings = deepCopy(state.settings) || {};
-    Object.keys(s).forEach(k => { state.settings[k] = Object.assign(state.settings[k] || {}, s[k]); });
-    const savedOta = state.settings.ota || {};
-    fillSecret('set-ota-password', !!savedOta.password, '');
-    fillSecret('set-ota-pubkey', !!savedOta.contentPublicKey, 'MCowBQYDK2VwAyEA…');
+    /* 重新读取：读取视图只返回「是否已设置」，本地不再持有原值。 */
+    state.settings = await apiGet('/settings');
+    fillSecret('set-ota-password', !!state.settings.ota.hasPassword, '');
+    fillSecret('set-ota-pubkey', !!state.settings.ota.hasPublicKey, 'MCowBQYDK2VwAyEA…');
     showSetRestartBanner(res || {});
     dashboardRestart();
   } catch (e) {
@@ -232,5 +240,5 @@ function showSetRestartBanner(res) {
   showToast('warning', '设置已保存：其余字段已热应用，重启平台后生效：' + need.map(n => n.label || n.field).join('、'));
 }
 
-bindSecret('set-ota-password', () => ((state.settings || {}).ota || {}).password);
-bindSecret('set-ota-pubkey', () => ((state.settings || {}).ota || {}).contentPublicKey);
+bindSecret('set-ota-password', () => hasStoredSecret('ota.password'));
+bindSecret('set-ota-pubkey', () => hasStoredSecret('ota.contentPublicKey'));

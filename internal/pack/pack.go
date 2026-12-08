@@ -28,6 +28,15 @@ const (
 
 var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
+// maxFiles 单个包允许的最大文件数（防「海量小文件」撑爆内存与 inode）。
+const maxFiles = 20000
+
+// maxManifestBytes manifest.json 的读取上限。
+const maxManifestBytes = 1 << 20
+
+// maxTotalBytes 单个包解压后的总大小上限（防解压炸弹写满数据盘）。
+const maxTotalBytes = 8 << 30
+
 // FileEntry 包内一个文件。
 type FileEntry struct {
 	Path      string `json:"path"`
@@ -132,6 +141,9 @@ func (m *Manifest) Validate() error {
 	}
 	if m.TotalSizeBytes != 0 && m.TotalSizeBytes != total {
 		return fmt.Errorf("totalSizeBytes 与 files 之和不符")
+	}
+	if total > maxTotalBytes {
+		return fmt.Errorf("包总大小 %d 字节超过上限 %d", total, maxTotalBytes)
 	}
 	return nil
 }
@@ -295,7 +307,7 @@ func Open(pkgPath string) (*Package, error) {
 	if err != nil {
 		return fail(err)
 	}
-	data, err := io.ReadAll(io.LimitReader(rc, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(rc, maxManifestBytes))
 	rc.Close()
 	if err != nil {
 		return fail(err)
@@ -307,6 +319,10 @@ func Open(pkgPath string) (*Package, error) {
 	if err := m.Validate(); err != nil {
 		return fail(err)
 	}
+	// 文件数上限：清单条目数在解包前即可判定，避免海量条目占满内存与句柄。
+	if len(m.Files) > maxFiles {
+		return fail(fmt.Errorf("包内文件数 %d 超过上限 %d", len(m.Files), maxFiles))
+	}
 	listed := map[string]FileEntry{}
 	for _, f := range m.Files {
 		listed[f.Path] = f
@@ -316,6 +332,9 @@ func Open(pkgPath string) (*Package, error) {
 		name := strings.ReplaceAll(zf.Name, `\`, "/")
 		if name == "" || strings.HasSuffix(name, "/") {
 			continue
+		}
+		if !safeRel(name) {
+			return fail(fmt.Errorf("包内路径不合法: %s", name))
 		}
 		f, ok := listed[name]
 		if !ok {
@@ -472,13 +491,35 @@ func safeRel(p string) bool {
 	if p == "" || path.IsAbs(p) || strings.HasPrefix(p, "/") {
 		return false
 	}
-	if len(p) >= 2 && p[1] == ':' {
-		return false
-	}
+	// 只拦盘符位置不够：Windows 上 "bin/x:$DATA" 打开的是 x 的备用数据流，
+	// 写出的内容不受清单校验约束（清单登记的是带冒号的那个名字）。
+	// 冒号一律拒绝；末尾点/空格会被 Win32 路径归一化吞掉，同样拒绝。
 	for _, part := range strings.Split(p, "/") {
 		if part == "" || part == "." || part == ".." {
 			return false
 		}
+		if strings.ContainsAny(part, ":*?\"<>|") || strings.HasSuffix(part, " ") || strings.HasSuffix(part, ".") {
+			return false
+		}
+		if isWindowsDeviceName(part) {
+			return false
+		}
 	}
 	return true
+}
+
+// isWindowsDeviceName 判断路径段是否为 Windows 保留设备名（CON、NUL 等，
+// 含 "CON.txt" 这类扩展名形态）。
+func isWindowsDeviceName(part string) bool {
+	base := strings.ToUpper(part)
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = base[:i]
+	}
+	switch base {
+	case "CON", "PRN", "AUX", "NUL",
+		"COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+		"LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9":
+		return true
+	}
+	return false
 }

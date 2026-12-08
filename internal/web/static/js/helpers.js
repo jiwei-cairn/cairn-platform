@@ -165,6 +165,28 @@ function _confirmDone(v) {
   list.forEach(r => r(v));
 }
 
+/* promptSecret 用统一确认弹窗读取一段机密输入：返回输入值，取消返回 null。
+   用于「替换已保存的敏感值须再次确认」这类场景（如修改内容公钥）。 */
+function promptSecret(title, html) {
+  return new Promise(resolve => {
+    setText('cm-title', title);
+    setHtml('cm-body', '<div>' + escapeHtml(html) + '</div>' +
+      '<input type="password" class="form-control mt-2" id="cm-secret" autocomplete="current-password">');
+    const btn = el('cm-confirm');
+    btn.className = 'btn btn-primary';
+    btn.innerHTML = '<i class="bi bi-check-lg me-1"></i>确认';
+    const finish = v => {
+      const input = el('cm-secret');
+      const val = input ? input.value : '';
+      if (input) input.remove();
+      resolve(v ? val : null);
+    };
+    _confirmResolvers.push(finish);
+    confirmModal.show();
+    setTimeout(() => { const c = el('cm-secret'); if (c) c.focus(); }, 80);
+  });
+}
+
 /* ══════════════ Toast（右上角，替代 alert） ══════════════ */
 const TOAST_META = {
   success: { icon: 'bi-check-circle-fill',           cls: 'toast-success', delay: 3000, role: 'status' },

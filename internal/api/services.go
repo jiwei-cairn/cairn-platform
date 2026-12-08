@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
@@ -337,6 +338,9 @@ func (s *Server) SaveService(w http.ResponseWriter, r *http.Request) {
 }
 
 // DeleteService 删除服务定义；其它服务的 dependsOn 同步摘除引用。
+//
+// 顺序是「先停进程 → 再删记录 → 最后删安装目录」：进程没停掉就拒绝删除，
+// 否则会出现「记录已删、进程还在跑、安装目录在 Windows 上删不掉」的残留。
 func (s *Server) DeleteService(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(chi.URLParam(r, "id"))
 	if err != nil {
@@ -350,6 +354,10 @@ func (s *Server) DeleteService(w http.ResponseWriter, r *http.Request) {
 		} else {
 			fail(w, http.StatusInternalServerError, err.Error())
 		}
+		return
+	}
+	if err := s.stopBeforeDelete(id); err != nil {
+		fail(w, http.StatusConflict, err.Error())
 		return
 	}
 	if err := s.DB.Delete(&store.Service{}, "id = ?", id).Error; err != nil {
@@ -386,6 +394,38 @@ func (s *Server) DeleteService(w http.ResponseWriter, r *http.Request) {
 	s.purgeServiceArtifacts(id, def.Name)
 	logx.Module("api").Info("删除服务定义", "id", id, "name", def.Name)
 	ok(w, map[string]any{"id": id})
+}
+
+// stopBeforeDelete 删除前停掉进程并等待退出。只有确认进程已停止才返回 nil；
+// 停不掉（权限不足、强杀后仍存活）或超时都返回错误，调用方据此拒绝删除。
+// 无引擎（测试形态）或服务本就未在运行时直接通过。
+func (s *Server) stopBeforeDelete(id int) error {
+	if s.Supervisor == nil {
+		return nil
+	}
+	rt, found := s.Supervisor.State(id)
+	if !found || !isRunningState(rt.State) {
+		return nil
+	}
+	if !s.Supervisor.Stop(id) {
+		return fmt.Errorf("服务正在启动或停止，请稍后再试")
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
+		rt, found = s.Supervisor.State(id)
+		if !found {
+			return nil
+		}
+		switch rt.State {
+		case "stopped":
+			return nil
+		case "failed":
+			// 停止失败：进程可能仍在运行，不能当成已停止。
+			return fmt.Errorf("服务进程无法停止（%s），请先在机器上结束该进程后再删除", rt.LastError)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return fmt.Errorf("等待服务停止超时，服务未删除")
 }
 
 // purgeServiceArtifacts 卸载后的清理：安装目录、运行态、事件以外的关联行。

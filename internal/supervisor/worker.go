@@ -264,11 +264,13 @@ func (w *worker) tryLaunch() {
 // doStop 停止路径（依赖方先行逆序停止由 engine 协调）。
 func (w *worker) doStop(reason string) {
 	w.mu.Lock()
-	if w.st == StateStopped || w.st == StateFailed {
+	if w.st == StateStopped {
 		w.mu.Unlock()
 		w.signalStopDone() // 已停止也发完成信号
 		return
 	}
+	// failed 态不能直接早退：它可能来自「停止失败」（进程还活着），
+	// 此后的停止请求、退出平台的停止、删除服务的停止都依赖这里再去结束进程。
 	name := w.def.Name
 	w.mu.Unlock()
 

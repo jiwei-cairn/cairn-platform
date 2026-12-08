@@ -7,7 +7,7 @@
 //
 // 验签策略（按安装来源）：
 //   - 远程（OTA / 市场）：必须带签名且命中已配置公钥；无签名拒绝。
-//   - 本地包：带签名必须验过；无签名放行（自研/第三方包）。
+//   - 本地包（本地上传安装与升级）：不验签，由使用者自行确认包的来源。
 package api
 
 import (
@@ -53,18 +53,18 @@ func contentKeyRing(db *gorm.DB) (trust.KeyRing, error) {
 }
 
 // verifyContentSignatureDB 部署管线的内容验签入口。
-// remote=true（OTA / 市场）：无签名拒绝；remote=false（本地包）：无签名放行。
-// 带签名一律须命中已配置公钥并通过验证。
+// remote=true（OTA / 市场）：必须带签名并命中已配置公钥。
+// remote=false（本地包）：不验签，直接放行。
 func verifyContentSignatureDB(db *gorm.DB, m *pack.Manifest, remote bool) error {
+	if !remote {
+		return nil
+	}
 	sigs, err := trust.ManifestSignatures(m)
 	if err != nil {
 		return fmt.Errorf("包签名结构无效: %w", err)
 	}
 	if len(sigs) == 0 {
-		if remote {
-			return fmt.Errorf("远程包必须带内容签名：请改用 hub 发布的包（发布时自动签名），或走本地包安装")
-		}
-		return nil
+		return fmt.Errorf("远程包必须带内容签名：请改用 hub 发布的包（发布时自动签名），或走本地包安装")
 	}
 	ring, err := contentKeyRing(db)
 	if err != nil {

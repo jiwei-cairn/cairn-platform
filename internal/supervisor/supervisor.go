@@ -42,7 +42,7 @@ var legalTransitions = map[State][]State{
 	StateRunning:  {StateBackoff, StateDegraded, StateStopping},
 	StateDegraded: {StateRunning, StateBackoff, StateStopping},
 	StateBackoff:  {StateWaiting, StateStarting, StateFailed, StateStopping, StateStopped},
-	StateFailed:   {StateWaiting, StateStopped},
+	StateFailed:   {StateWaiting, StateStopped, StateStopping},
 	StateStopping: {StateStopped, StateFailed},
 }
 
