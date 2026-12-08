@@ -32,23 +32,23 @@ async function loadSuiteServices() {
 
 /* ── 发布 ── */
 async function suitePublish() {
-  const name = trimSpace(val('sp-name'));
-  const version = trimSpace(val('sp-version'));
-  const checked = Array.from(document.querySelectorAll('.sp-svc-check:checked')).map(c => c.value);
-
-  // 前端校验
-  if (!name || !version) { showToast('warning', '套件名与版本为必填'); return; }
-  if (checked.length < 2) { showToast('warning', '至少勾选 2 个服务'); return; }
-
   const btn = el('sp-publish');
-  btnBusy(btn, '发布中…');
-  setText('sp-status', '正在合成并上传…');
-  setHtml('sp-result', '');
   try {
+    const name = val('sp-name');
+    const version = val('sp-version');
+    const checked = Array.from(document.querySelectorAll('.sp-svc-check:checked')).map(c => c.value);
+
+    // 前端校验
+    if (!name || !version) { showToast('warning', '套件名与版本为必填'); return; }
+    if (checked.length < 2) { showToast('warning', '至少勾选 2 个服务'); return; }
+
+    btnBusy(btn, '发布中…');
+    setText('sp-status', '正在合成并上传…');
+    setHtml('sp-result', '');
     const r = await apiPost('/publish/suite', {
       name, version,
-      displayName: trimSpace(val('sp-display')) || name,
-      description: trimSpace(val('sp-desc')),
+      displayName: val('sp-display') || name,
+      description: val('sp-desc'),
       services: checked,
     });
     showToast('success', '套件已发布：' + name + ' ' + version + '（引用 ' + checked.length + ' 个服务）');

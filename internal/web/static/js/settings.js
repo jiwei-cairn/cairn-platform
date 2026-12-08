@@ -130,7 +130,7 @@ function collectSettings() {
   const typedPass = secretTyped('set-ota-password');
   const stored = (state.settings && state.settings.ota) || {};
   if (typedPass) out.ota.password = typedPass;
-  else if (out.ota.username && out.ota.username === (stored.username || '') && stored.password) out.ota.password = stored.password;
+  else if (stored.password) out.ota.password = stored.password; // 口令框未动：保留原口令，不随用户名变化而清空
   else out.ota.password = '';
   const typedPub = secretTyped('set-ota-pubkey');
   if (typedPub) setPath(out, 'ota.contentPublicKey', typedPub);
