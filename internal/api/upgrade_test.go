@@ -534,3 +534,22 @@ func TestSelectIndexEntryPinsVersion(t *testing.T) {
 		t.Fatal("不存在的锁定版本应为空")
 	}
 }
+
+// TestUpgradeCheckNoAccountReason 地址已填但没有账户时，不把原因说成服务器不可达。
+func TestUpgradeCheckNoAccountReason(t *testing.T) {
+	s := newTestServer(t)
+	req := httptest.NewRequest(http.MethodPost, "/api/upgrade/check", nil)
+	w := httptest.NewRecorder()
+	s.UpgradeCheck(w, req)
+	if strings.Contains(w.Body.String(), `"reason"`) {
+		t.Fatalf("未配置地址时不应带 reason: %s", w.Body.String())
+	}
+
+	saveSettingsOK(t, s, `{"ota":{"serverUrl":"http://127.0.0.1:9"}}`)
+	w = httptest.NewRecorder()
+	s.UpgradeCheck(w, req)
+	body := w.Body.String()
+	if w.Code != http.StatusOK || !strings.Contains(body, `"reason":"no_account"`) || !strings.Contains(body, `"offline":true`) {
+		t.Fatalf("缺账户应回落内置清单并标明 no_account，得到 %d %s", w.Code, body)
+	}
+}

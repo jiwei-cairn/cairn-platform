@@ -283,7 +283,8 @@ type checkResultItem struct {
 // UpgradeCheck POST /api/upgrade/check：拉远程清单并比对（B5/B7）。
 //
 // 优先级（ota-server.md §7）：远程 index.json > 内置默认清单（仅展示，I2）。
-// 服务器未配置或不可达时返回 offline=true 并回落内置清单。
+// 地址已填但没账户：offline=true、reason=no_account。拉取失败：reason=unreachable。
+// 地址未填时 enabled=false，不标 offline。
 func (s *Server) UpgradeCheck(w http.ResponseWriter, r *http.Request) {
 	cfg := s.Settings.Get()
 	type svcRowLite struct {
@@ -298,8 +299,9 @@ func (s *Server) UpgradeCheck(w http.ResponseWriter, r *http.Request) {
 	}
 
 	out := struct {
-		Enabled  bool              `json:"enabled"` // OTA 是否已配置服务器
-		Offline  bool              `json:"offline"` // 已配置但拉取失败
+		Enabled  bool              `json:"enabled"`          // OTA 是否已配置服务器
+		Offline  bool              `json:"offline"`          // 已配置但没用上远程清单
+		Reason   string            `json:"reason,omitempty"` // no_account | unreachable
 		Services []checkResultItem `json:"services"`
 	}{Enabled: strings.TrimSpace(cfg.OTA.ServerURL) != "", Services: []checkResultItem{}}
 
@@ -309,9 +311,11 @@ func (s *Server) UpgradeCheck(w http.ResponseWriter, r *http.Request) {
 		if !cred.configured() {
 			logx.Module("api").Warn("远程升级未填写 Hub 用户名和口令，回落内置清单")
 			out.Offline = true
+			out.Reason = "no_account"
 		} else if i, err := fetchServicesIndex(cfg.OTA.ServerURL, cfg.OTA.TimeoutSec, cred); err != nil {
 			logx.Module("api").Warn("OTA 清单拉取失败，回落内置清单", "err", err)
 			out.Offline = true
+			out.Reason = "unreachable"
 		} else {
 			idx = i
 		}

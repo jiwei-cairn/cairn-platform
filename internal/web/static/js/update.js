@@ -66,7 +66,11 @@ async function checkUpdates() {
     renderServiceCards();
     renderTftpBanner();
     const n = Object.keys(state.update.available).length;
-    showToast('info', r.offline ? 'OTA 服务器不可达，显示内置清单' : (n ? '发现 ' + n + ' 个可升级服务' : '全部服务已是最新版本'));
+    let msg;
+    if (r.reason === 'no_account') msg = '还没填写 Hub 用户名和口令，显示内置清单';
+    else if (r.offline) msg = 'OTA 服务器不可达，显示内置清单';
+    else msg = n ? '发现 ' + n + ' 个可升级服务' : '全部服务已是最新版本';
+    showToast('info', msg);
     renderUsOta();
   } catch (e) {
     showToast('danger', '检查失败：' + e.message);
