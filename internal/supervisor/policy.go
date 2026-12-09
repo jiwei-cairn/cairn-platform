@@ -14,7 +14,7 @@ import (
 // Policy worker 需要的监管参数（从 Service 的 JSON Blob 解析 + 默认值回落）。
 type Policy struct {
 	// RestartPolicy
-	RestartMode string // periodic | backoff。存量行里的 always/onFailure 在下面折成 backoff
+	RestartMode string // periodic | backoff
 	PeriodicSec int    // periodic 模式：异常退出后固定拉起间隔（默认/最小 3s）
 	MaxRetries  int    // 窗口内最大启动失败数（0=不限，熔断配额）
 	WindowSec   int    // 滑动窗口长度（0=不限）
@@ -47,11 +47,8 @@ func ParsePolicy(def store.Service) Policy {
 		BackoffMax  int    `json:"backoffMax"`
 	}
 	if json.Unmarshal(def.RestartPolicy, &rp) == nil {
-		switch rp.Mode {
-		case "periodic", "backoff":
+		if rp.Mode == "periodic" || rp.Mode == "backoff" {
 			p.RestartMode = rp.Mode
-		case "always", "onFailure":
-			p.RestartMode = "backoff" // 旧值归一：异常退出均拉起、指数退避
 		}
 		if rp.PeriodicSec >= 3 {
 			p.PeriodicSec = rp.PeriodicSec

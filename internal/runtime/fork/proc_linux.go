@@ -106,24 +106,27 @@ func processExe(pid int) string {
 
 // adoptLive linux 认领：存活 + starttime 一致 + exe 前缀匹配 → 零中断接管。
 //
-// 安全网：存活但校验不通过（PID 已被复用 / 映像不符 / 无锚点）时必须清场——
-// 否则编排层会按 autoStart 再拉一个，造成端口与资源双重占用。注意此时
-// 不能对该 PID 动手（可能是无关进程）：仅当「创建时间锚点存在且一致」而
-// 仅映像路径不符时才认定为我们的旧实例并清场；锚点不一致一律视为陌生进程，
-// 只放弃认领、不杀（交由编排层重拉会端口冲突，但误杀无关进程风险更高）。
+// 登记里的 starttime 是认领的必要条件：没有它就无法区分「自己的旧进程」和
+// 「系统把同一个进程号分给了别的程序」，一律不认领。
+//
+// 安全网：存活但校验不通过时必须处理——否则编排层会按 autoStart 再拉一个，
+// 造成端口与资源双重占用。注意此时不能随意对该 PID 动手（可能是无关进程）：
+// 仅当「创建时间锚点一致」而仅映像路径不符时才认定为我们的旧实例并清场；
+// 锚点不一致一律视为陌生进程，只放弃认领、不杀。
 func (r *Runtime) adoptLive(name string, def runtime.UnitDef, reg *regEntry) bool {
 	if !probeAlive(reg.PID) {
 		return false // 已退出：无需清场。
 	}
-	st := ""
-	if reg.StartTime != "" {
-		st = procStartTime(reg.PID)
-		if st == "" || st != reg.StartTime {
-			// PID 复用或无法取锚点：不是我们的进程，放弃认领但绝不误杀。
-			logx.Module("fork").Warn("旧实例 PID 已被复用或锚点不可取，放弃认领",
-				"unit", name, "pid", reg.PID)
-			return false
-		}
+	if reg.StartTime == "" {
+		logx.Module("fork").Warn("登记缺少进程启动时间，无法确认身份，放弃认领",
+			"unit", name, "pid", reg.PID)
+		return false
+	}
+	if st := procStartTime(reg.PID); st == "" || st != reg.StartTime {
+		// PID 复用或无法取锚点：不是我们的进程，放弃认领但绝不误杀。
+		logx.Module("fork").Warn("旧实例 PID 已被复用或锚点不可取，放弃认领",
+			"unit", name, "pid", reg.PID)
+		return false
 	}
 	if reg.Exe != "" {
 		exe := processExe(reg.PID)

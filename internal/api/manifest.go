@@ -430,8 +430,7 @@ func (s *Server) InstallService(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// configFile.path 的语义是「相对服务根的包内路径」（如 config/x.conf），
-		// 与包格式 files[].path 一致。历史实现存过绝对路径，导致配置编辑/
-		// 启动参数解析都要额外兼容，见 normalizeCfgPath。
+		// 与包格式 files[].path 一致。
 		cfgPath = filepath.ToSlash(filepath.Join("config", filepath.Base(cfg)))
 	}
 	// 工作目录 = 数据目录（data/{name}）：升级覆盖产物目录时，服务运行
@@ -475,7 +474,7 @@ func (s *Server) InstallService(w http.ResponseWriter, r *http.Request) {
 		def.ConfigFile = configFileBlob(cfgPath)
 	}
 	if len(m.RestartPolicy) > 0 && string(m.RestartPolicy) != "null" {
-		def.RestartPolicy = datatypesJSON(coerceRestartPolicy(m.RestartPolicy))
+		def.RestartPolicy = datatypesJSON(m.RestartPolicy)
 	}
 	if len(m.HealthCheck) > 0 && string(m.HealthCheck) != "null" {
 		def.HealthCheck = datatypesJSON(m.HealthCheck)
@@ -543,8 +542,8 @@ func pathWithin(parent, child string) bool {
 }
 
 // ExportManifest GET /api/services/{id}/manifest：导出服务说明卡（manifest）。
-// 覆盖式布局：安装时点快照随 Service 行留存；无快照（历史数据）时从
-// 当前定义合成。用途：提交开放平台上架 / 备份 / 跨设备迁移。
+// 内容就是安装时记录的清单快照。没有快照的服务不是经安装包装进来的，
+// 无法导出说明卡。用途：提交开放平台上架 / 备份 / 跨设备迁移。
 func (s *Server) ExportManifest(w http.ResponseWriter, r *http.Request) {
 	id, err := strconv.Atoi(chi.URLParam(r, "id"))
 	if err != nil {
@@ -560,39 +559,12 @@ func (s *Server) ExportManifest(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	// 优先：安装时点快照（与落盘 manifest.json 一致）。
-	if len(def.Manifest) > 0 {
-		var out json.RawMessage
-		if json.Unmarshal(def.Manifest, &out) == nil {
-			ok(w, map[string]any{"manifest": &out, "version": def.Version, "origin": "installed"})
-			return
-		}
+	var out json.RawMessage
+	if len(def.Manifest) == 0 || json.Unmarshal(def.Manifest, &out) != nil {
+		fail(w, http.StatusConflict, "服务没有安装清单记录，无法导出说明卡（只有通过安装包装入的服务才能导出）")
+		return
 	}
-	// 兜底：从当前定义合成（现场编辑过或历史数据——反映"当前态"）。
-	m := synthesizeManifest(def)
-	raw, _ := json.Marshal(struct {
-		ServiceManifest
-		Source string `json:"source"`
-	}{m, "synthesized"})
-	ok(w, map[string]any{"manifest": json.RawMessage(raw), "version": m.Version, "origin": "synthesized"})
-}
-
-// synthesizeManifest 从 Service 定义合成说明卡（导出兜底）。
-func synthesizeManifest(def store.Service) ServiceManifest {
-	var args []string
-	_ = json.Unmarshal(def.Args, &args)
-	env := map[string]string{}
-	_ = json.Unmarshal(def.Env, &env)
-	m := ServiceManifest{
-		Name: def.Name, DisplayName: firstNonEmpty(def.Summary, def.Name), ServiceType: def.ServiceType,
-		Version: "current", Args: args, Env: env, WorkDir: def.WorkDir,
-		WebUrl:        def.WebUrl,
-		RestartPolicy: json.RawMessage(def.RestartPolicy),
-		HealthCheck:   json.RawMessage(def.HealthCheck),
-		ConfigFile:    json.RawMessage(def.ConfigFile),
-		LogPolicy:     json.RawMessage(def.LogPolicy),
-	}
-	return m
+	ok(w, map[string]any{"manifest": &out, "version": def.Version, "origin": "installed"})
 }
 
 // rollbackInstallDir 安装失败时清理本次创建的服务目录，

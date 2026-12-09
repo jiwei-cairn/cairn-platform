@@ -313,9 +313,11 @@ func (r *Runtime) adoptLive(name string, def runtime.UnitDef, reg *regEntry) boo
 //     另一个无关进程，此时认领会把无关进程纳入监管（后续停止会误杀它）。
 //  2. 映像路径一致 —— 防止「同一 PID 号、同创建时间巧合」以外的错配，
 //     并确认该进程确实是我们安装的可执行文件。
+//
+// 登记里的创建时间是认领的必要条件：没有它就无法确认进程身份，不认领。
 func (r *Runtime) adoptable(reg *regEntry) bool {
 	if reg.StartTime == "" {
-		return false // 旧登记（早于本实现）无锚点：保守不认领。
+		return false
 	}
 	if st := procStartTime(reg.PID); st == "" || st != reg.StartTime {
 		return false

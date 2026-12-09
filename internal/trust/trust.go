@@ -41,28 +41,23 @@ func DecodePublicKey(s string) (ed25519.PublicKey, error) {
 	return pub, nil
 }
 
-func signJSON(v any, priv ed25519.PrivateKey, keyID string) (json.RawMessage, error) {
-	msg, err := canonical(v)
-	if err != nil {
-		return nil, err
+// VerifyManifest 用信任列表验证服务包清单。至少一条签名命中即可。
+//
+// 待验签字节只有一种口径：从清单里剔除 signature 字段后，顶层键名按字母序
+// 序列化为紧凑 JSON。不再兼容已废弃的旧口径（signature 置 null、嵌套键名
+// 递归排序）：用旧口径签名的包须重新发布。
+func VerifyManifest(m *pack.Manifest, ring KeyRing) error {
+	if m == nil {
+		return fmt.Errorf("清单为空")
 	}
-	sig := ed25519.Sign(priv, msg)
-	raw, err := json.Marshal(Signature{Algo: "ed25519", KeyID: keyID, Sig: base64.StdEncoding.EncodeToString(sig)})
-	if err != nil {
-		return nil, err
-	}
-	return raw, nil
-}
-
-func verifyJSON(v any, raw json.RawMessage, ring KeyRing) error {
-	sigs, err := parseSignatures(raw)
+	sigs, err := parseSignatures(m.Signature)
 	if err != nil {
 		return err
 	}
 	if len(sigs) == 0 {
 		return fmt.Errorf("缺少签名")
 	}
-	msgs, err := signedPayloads(v)
+	msg, err := canonical(m)
 	if err != nil {
 		return err
 	}
@@ -75,37 +70,14 @@ func verifyJSON(v any, raw json.RawMessage, ring KeyRing) error {
 		if err != nil {
 			continue
 		}
-		for _, msg := range msgs {
-			if ed25519.Verify(pub, msg, blob) {
-				return nil
-			}
+		if ed25519.Verify(pub, msg, blob) {
+			return nil
 		}
 	}
 	return fmt.Errorf("签名验证失败")
 }
 
-// VerifyManifest 用信任列表验证服务包清单。至少一条签名命中即可。
-func VerifyManifest(m *pack.Manifest, ring KeyRing) error {
-	if m == nil {
-		return fmt.Errorf("清单为空")
-	}
-	return verifyJSON(m, m.Signature, ring)
-}
-
-// signedPayloads 给出验签时要尝试的两种字节。
-// 新签名剔除 signature 后按键名重排；已发布的包则保留 "signature":null，并递归重排嵌套对象。
-func signedPayloads(v any) ([][]byte, error) {
-	current, err := canonical(v)
-	if err != nil {
-		return nil, err
-	}
-	legacy, err := canonicalWithNullSignature(v)
-	if err != nil {
-		return nil, err
-	}
-	return [][]byte{current, legacy}, nil
-}
-
+// canonical 给出待验签字节：剔除 signature 后，顶层键名按字母序序列化。
 func canonical(v any) ([]byte, error) {
 	raw, err := json.Marshal(v)
 	if err != nil {
@@ -116,24 +88,6 @@ func canonical(v any) ([]byte, error) {
 		return nil, err
 	}
 	delete(m, "signature")
-	return json.Marshal(m)
-}
-
-// canonicalWithNullSignature 复现已发布包的签名字节：嵌套对象键名排序，signature 置为 null。
-func canonicalWithNullSignature(v any) ([]byte, error) {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return nil, err
-	}
-	var obj any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil, err
-	}
-	m, ok := obj.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("签名对象不是 JSON 对象")
-	}
-	m["signature"] = nil
 	return json.Marshal(m)
 }
 

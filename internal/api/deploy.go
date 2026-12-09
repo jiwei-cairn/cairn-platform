@@ -37,7 +37,7 @@ const (
 	bakSuffix      = ".bak"
 )
 
-// precheckDeploy 包级预检：平台匹配 / 平台版本下限 /（minDiskMB>0 时）磁盘余量。
+// precheckDeploy 包级预检：平台匹配 / 平台版本下限 / 包内策略配置合规 /（minDiskMB>0 时）磁盘余量。
 // 名称冲突与服务存在性由调用方按 install/upgrade 模式分别判定。
 func (s *Server) precheckDeploy(m *pack.Manifest) error {
 	if m.Os != goruntime.GOOS {
@@ -45,6 +45,12 @@ func (s *Server) precheckDeploy(m *pack.Manifest) error {
 	}
 	if m.Arch != goruntime.GOARCH {
 		return fmt.Errorf("包目标架构 %s 与本机 %s 不符", m.Arch, goruntime.GOARCH)
+	}
+
+	// ── 包内运行策略必须是当前支持的写法：不认的模式名不再被改写，
+	// 须由发布方更新安装包。在换文件之前拦下，避免换到一半才失败。
+	if err := acceptRestartPolicy(m.RestartPolicy); err != nil {
+		return fmt.Errorf("安装包不合规：%w", err)
 	}
 
 	// ── 平台版本下限（package-format.md §4 minPlatformVersion）──
@@ -415,7 +421,7 @@ func (s *Server) upsertServiceDef(def *store.Service, hasSvc bool, m *pack.Manif
 // applyManifestPolicies 包内运行策略覆盖默认值（仅非空字段生效）。
 func applyManifestPolicies(def *store.Service, m *pack.Manifest) {
 	if len(m.RestartPolicy) > 0 && string(m.RestartPolicy) != "null" {
-		def.RestartPolicy = datatypesJSON(coerceRestartPolicy(m.RestartPolicy))
+		def.RestartPolicy = datatypesJSON(m.RestartPolicy)
 	}
 	if len(m.HealthCheck) > 0 && string(m.HealthCheck) != "null" {
 		def.HealthCheck = datatypesJSON(m.HealthCheck)

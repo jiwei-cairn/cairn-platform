@@ -909,19 +909,20 @@ func (s *Server) recordUpgradeRecord(t *upgradeTask) {
 	}
 }
 
-// UpgradeRecords GET /api/upgrade/records：升级历史（M2-8 结构化台账）。
+// UpgradeRecords GET /api/upgrade/records：升级历史（结构化台账）。
 //
-// 响应保持旧 EventLog 口径的基础字段（id/level/serviceId/message/at）向前兼容，
-// 另追加结构化字段（taskId/name/mode/source/fromVersion/toVersion/status/
-// operator/durationMs/detail）。台账表为空时回落 EventLog(type=upgrade) 旧口径，
-// 保留升级历史连续性。
+// 每行字段：id / level / serviceId / message / at，以及 taskId / name / mode /
+// source / fromVersion / toVersion / status / operator / durationMs / detail。
 func (s *Server) UpgradeRecords(w http.ResponseWriter, r *http.Request) {
 	limit := 50
 	if v, err := strconv.Atoi(r.URL.Query().Get("limit")); err == nil && v > 0 && v <= 200 {
 		limit = v
 	}
 	var rows []store.UpgradeRecord
-	s.DB.Order("id desc").Limit(limit).Find(&rows)
+	if err := s.DB.Order("id desc").Limit(limit).Find(&rows).Error; err != nil {
+		fail(w, http.StatusInternalServerError, "读取升级历史失败: "+err.Error())
+		return
+	}
 
 	type recRow map[string]any
 	out := make([]recRow, 0, len(rows))
@@ -939,28 +940,14 @@ func (s *Server) UpgradeRecords(w http.ResponseWriter, r *http.Request) {
 			at = row.CreatedAt
 		}
 		out = append(out, recRow{
-			// 旧字段（前端兼容）
 			"id": row.ID, "level": level, "serviceId": row.ServiceID,
 			"message": msg, "at": at.UnixMilli(),
-			// 结构化字段（M2-8）
 			"taskId": row.TaskID, "name": row.ServiceName,
 			"mode": row.Mode, "source": row.Source,
 			"fromVersion": row.FromVersion, "toVersion": row.ToVersion,
 			"status": row.Status, "operator": row.Operator,
 			"durationMs": row.DurationMs, "detail": row.Detail,
 		})
-	}
-
-	// 台账表为空：回落 EventLog 旧口径（首版台账启用前的历史记录）。
-	if len(out) == 0 {
-		var evs []store.EventLog
-		s.DB.Where("type = ?", "upgrade").Order("id desc").Limit(limit).Find(&evs)
-		for _, row := range evs {
-			out = append(out, recRow{
-				"id": row.ID, "level": row.Level, "serviceId": row.ServiceID,
-				"message": row.Message, "at": row.CreatedAt.UnixMilli(),
-			})
-		}
 	}
 	ok(w, out)
 }

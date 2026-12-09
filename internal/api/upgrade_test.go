@@ -472,10 +472,11 @@ func TestUpgradeRecordsEndpoint(t *testing.T) {
 	}
 }
 
-func TestUpgradeRecordsFallbackToEventLog(t *testing.T) {
+// TestUpgradeRecordsDoNotReadEventLog 升级历史只来自结构化台账：
+// 台账为空时返回空列表，不再回落读取事件表里旧的升级事件。
+func TestUpgradeRecordsDoNotReadEventLog(t *testing.T) {
 	s := newTestServer(t)
 
-	// 台账为空、EventLog 有旧记录：回落旧口径，保持历史连续。
 	s.DB.Create(&store.EventLog{
 		Type: "upgrade", Level: "info", ServiceID: 3,
 		Message: "部署完成：old-svc（旧口径）", CreatedAt: time.Now(),
@@ -491,15 +492,8 @@ func TestUpgradeRecordsFallbackToEventLog(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("响应解析失败: %v", err)
 	}
-	if len(resp.Data) != 1 {
-		t.Fatalf("应回落出 1 条旧记录，实际 %d", len(resp.Data))
-	}
-	row := resp.Data[0]
-	if row["message"] != "部署完成：old-svc（旧口径）" {
-		t.Fatalf("回落记录内容不符: %v", row)
-	}
-	if _, exists := row["source"]; exists {
-		t.Fatalf("旧口径记录不应带结构化字段")
+	if len(resp.Data) != 0 {
+		t.Fatalf("台账为空时应返回空列表，实际 %d 条: %v", len(resp.Data), resp.Data)
 	}
 }
 

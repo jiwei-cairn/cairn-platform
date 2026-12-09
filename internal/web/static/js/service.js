@@ -516,7 +516,7 @@ async function exportSvcManifest(id) {
     a.download = (row ? row.name : 'service') + '-manifest.json';
     a.click();
     URL.revokeObjectURL(a.href);
-    showToast('success', '说明卡已导出（' + (r.origin === 'installed' ? '安装时点留存' : '当前态合成') + ' · v' + r.version + '）');
+    showToast('success', '说明卡已导出（安装时点留存 · v' + r.version + '）');
   } catch (e) {
     showToast('danger', '导出失败：' + e.message);
   }

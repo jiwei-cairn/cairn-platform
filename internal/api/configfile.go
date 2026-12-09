@@ -49,57 +49,26 @@ type configFileView struct {
 	ValidateCmd string `json:"validateCmd"`
 }
 
-// normalizeCfgPath 把 configFile.path 归一为「相对服务根的包内路径」。
-//
-// 历史数据里 path 出现过多种形态（实测见用户报错：services/windows/amd64/
-// nats-server/config/nats-server.conf）：
-//  1. 相对路径 config/app.conf                     → 原样
-//  2. 绝对路径 E:\...\nats-server\config\x         → 取服务名目录之后的部分
-//  3. 相对但含 services 前缀 services/{os}/{arch}/{name}/config/x → 同样剥到 config/
-//  4. 带服务名前缀 nats-server/config/x             → 去掉前缀（deploy 旧实现写法）
-//
-// 平台可能跨系统处理历史数据（Windows 上的库记录着 POSIX 绝对路径），
-// 因此绝对性判定用「字符串形态」而非 filepath.IsAbs——后者按当前 GOOS 解释，
-// 对 /opt/... 在 Windows 上返回 false。
-//
-// 归一失败（无法判定）时返回清理后的值，由调用方的穿越校验兜底拒绝。
-func normalizeCfgPath(raw, svcName string) string {
-	p := strings.TrimSpace(raw)
+// normalizeCfgPath 规范 configFile.path：去空白、分隔符统一为 /，返回相对服务根的包内路径。
+// 只接受相对路径这一种写法；绝对路径、带 services 前缀或服务名前缀的写法不再被改写，
+// 由 locateConfigFile 判为不合法并报错，由使用者改回相对路径。
+func normalizeCfgPath(raw string) string {
+	p := strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/")
 	if p == "" {
 		return ""
-	}
-	// 统一分隔符：Windows 的反斜杠先归一为 /，后续全按 POSIX 形态处理。
-	p = strings.ReplaceAll(p, `\`, "/")
-
-	// 形态 2/3：绝对路径，或相对但带 services 段 / 服务名段的仓库路径。
-	// 盘符判定要求首字符是字母且后随 /：跨平台读历史数据（Windows 库里的
-	// "C:/..."）需识别，但 Linux 上 "a:b" 这类相对路径不能误判为绝对路径。
-	isAbs := strings.HasPrefix(p, "/") ||
-		(len(p) > 2 && isASCIILetter(p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\'))
-	hasRepoPrefix := strings.HasPrefix(p, "services/") || strings.Contains(p, "/services/")
-	if isAbs || hasRepoPrefix {
-		// 优先按服务名定位（最可靠：服务根目录名就是服务名）。
-		if i := strings.LastIndex(p, "/"+svcName+"/"); i >= 0 {
-			p = p[i+len(svcName)+2:]
-		} else if strings.HasPrefix(p, svcName+"/") {
-			p = strings.TrimPrefix(p, svcName+"/")
-		} else if k := strings.LastIndex(p, "/config/"); k >= 0 {
-			p = p[k+1:] // 至少保住 config/ 段
-		} else if j := strings.LastIndex(p, "/"); j >= 0 {
-			p = p[j+1:]
-		}
-	}
-
-	// 形态 4：以服务名打头的相对路径 → 去掉该前缀。
-	if svcName != "" && strings.HasPrefix(p, svcName+"/") {
-		p = strings.TrimPrefix(p, svcName+"/")
 	}
 	return filepath.ToSlash(filepath.Clean(p))
 }
 
-// isASCIILetter 判断是否为 ASCII 字母（盘符检测用）。
-func isASCIILetter(b byte) bool {
-	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+// hasDrivePrefix 判断是否为 Windows 盘符开头的绝对路径（形如 C:/x）。
+// 要求冒号后紧跟分隔符：不这样限定的话，Linux 上 "a:b" 这类含冒号的
+// 合法相对路径会被误判。
+func hasDrivePrefix(p string) bool {
+	if len(p) < 3 || p[1] != ':' || p[2] != '/' {
+		return false
+	}
+	c := p[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }
 
 // configLocation 解析配置文件的落点。
@@ -108,13 +77,15 @@ func isASCIILetter(b byte) bool {
 // 两个根都不存在该文件时返回 os.ErrNotExist 包装的错误。
 func (s *Server) locateConfigFile(def *store.Service) (absPath, relPath, location string, err error) {
 	cfg := parseConfigFile(def.ConfigFile)
-	rel := normalizeCfgPath(cfg.Path, def.Name)
+	rel := normalizeCfgPath(cfg.Path)
 	if rel == "" {
 		return "", "", "", fmt.Errorf("该服务未配置配置文件路径（configFile.path 为空）")
 	}
-	// 归一后仍是相对路径；拒绝绝对路径与穿越（双重保险）。
-	if filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
-		return "", "", "", fmt.Errorf("配置文件路径不合法: %s", cfg.Path)
+	// 只接受相对服务根的包内路径。按字符形态判断而不依赖 filepath.IsAbs：
+	// 后者按当前系统解释，Windows 的 "C:/x" 在 Linux 上不会被当成绝对路径。
+	if strings.HasPrefix(rel, "/") || hasDrivePrefix(rel) || rel == ".." || strings.HasPrefix(rel, "../") {
+		return "", "", "", fmt.Errorf(
+			"配置文件路径不合法: %s（只接受相对服务目录的路径，如 config/app.conf）", cfg.Path)
 	}
 
 	roots := []struct {

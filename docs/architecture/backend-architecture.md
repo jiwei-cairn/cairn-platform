@@ -195,7 +195,7 @@ fetch(tftp / usb / manual) → pack 解析+ed25519 验签 → 预检(磁盘/最�
 |------|------|------|
 | + `serviceType` | 新增 `native\|opensource` | 展示分组与默认模板；A1 的类型信息保留为纯标注 |
 | + `unitName` | 新增，可空 | **adopt 模式**：纳管系统既有 systemd 单元（如包管理器装的 nats-server.service）时指定，平台只控制不生成 unit；留空 = managed 模式，平台按 `Cairn-{id}.service` 规则生成。这是"统一纳管自研+开源"的关键二态 |
-| `restartPolicy.mode` | `always\|onFailure\|limited` → **`always\|onFailure`** | `limited` 不是模式而是配额：拆出独立的 `maxRetries` + `windowSec`（0=不限）。模式管"什么退出触发重启"，配额管"窗口内重启几次熔断"，两维正交 |
+| `restartPolicy.mode` | **`periodic\|backoff`** | 异常退出后按固定周期或指数退避拉起。`maxRetries` + `windowSec` 是熔断配额（0=不限），与模式分开配置 |
 | `healthCheck.type` | `http\|tcp\|process` → **`none\|http\|tcp`** | 进程存活是 L1，由 runtime 保证，不需要用户配"process 探针"；`none`=仅 L1。补 `failuresThreshold`（连续失败几次判 degraded）与 `degradedRestartSec`（degraded 持续多久按策略重启）；L3 心跳字段名预留、V1 不启用 |
 | `dependsOn` | 明确**存服务 id 数组** | 存 name 会被改名破坏引用；API 响应附带 name 供展示 |
 | `configFile` | + `maxHistory`（默认 10） | ConfigBackup 条数配额（红线：配额轮转） |

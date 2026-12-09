@@ -226,8 +226,8 @@ func checkPolicyNumbers(section string, raw []byte) string {
 	return ""
 }
 
-// acceptRestartPolicy 只接受当前两种模式。存量库里的 always/onFailure
-// 由 supervisor.ParsePolicy 在读取时折成 backoff，这里拒绝新写入。
+// acceptRestartPolicy 只接受当前两种模式（periodic / backoff）。
+// 保存服务定义与安装包都走这里：其他模式名直接拒绝。
 func acceptRestartPolicy(raw []byte) error {
 	if len(raw) == 0 || string(raw) == "null" {
 		return nil
@@ -239,27 +239,9 @@ func acceptRestartPolicy(raw []byte) error {
 		return nil
 	}
 	if rp.Mode != "periodic" && rp.Mode != "backoff" {
-		return fmt.Errorf("restartPolicy.mode 只支持 periodic / backoff")
+		return fmt.Errorf("restartPolicy.mode 只支持 periodic / backoff（收到 %q）", rp.Mode)
 	}
 	return nil
-}
-
-// coerceRestartPolicy 把包内旧模式改写成 backoff，避免新安装再写入废弃值。
-func coerceRestartPolicy(raw []byte) []byte {
-	var rp map[string]any
-	if json.Unmarshal(raw, &rp) != nil {
-		return raw
-	}
-	mode, _ := rp["mode"].(string)
-	if mode != "always" && mode != "onFailure" {
-		return raw
-	}
-	rp["mode"] = "backoff"
-	b, err := json.Marshal(rp)
-	if err != nil {
-		return raw
-	}
-	return b
 }
 
 // SaveService 创建或更新服务定义。
