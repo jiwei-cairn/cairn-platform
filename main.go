@@ -111,6 +111,7 @@ func main() {
 	svclog.StartJanitor(config.LogsDir("services"), func() int64 {
 		return int64(settings.Get().LogQuota.ServicesTotalMB) << 20
 	})
+	api.StartEventPrune(ctx, db)
 
 	httpSrv := &http.Server{Handler: web.Router(server)}
 	serveErr := make(chan error, 1)

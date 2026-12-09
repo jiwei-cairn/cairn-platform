@@ -568,6 +568,6 @@ func (s *Server) logEvent(level, typ string, svcID int, name, msg string) {
 		logger.Info(msg, "id", svcID, "service", name, "type", typ)
 	}
 	_ = s.DB.Create(&store.EventLog{
-		Type: typ, Level: level, ServiceID: svcID, Message: msg, CreatedAt: time.Now(),
+		Type: typ, Level: level, ServiceID: svcID, ServiceName: name, Message: msg, CreatedAt: time.Now(),
 	}).Error
 }

@@ -164,6 +164,11 @@ mark.log-hit { background: var(--hit-bg); color: inherit; padding: 0 1px; border
 .log-conn-banner.is-warn { border-left-color: var(--warning); background: var(--stale-bg); color: var(--stale-fg); }
 .log-conn-banner.is-ok { border-left-color: var(--success); background: var(--badge-ok-bg); color: var(--badge-ok-fg); }
 .log-conn-banner.is-err { border-left-color: var(--danger); background: var(--badge-err-bg); color: var(--badge-err-fg); }
+.log-stream-tools { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.log-stream-tools.is-hidden { display: none; }
+.event-table { font-size: 13px; }
+.event-table th { font-size: 12px; color: var(--text-secondary); font-weight: 600; white-space: nowrap; }
+.event-time { white-space: nowrap; color: var(--muted-color); font-variant-numeric: tabular-nums; }
 
 /* ── Empty state ── */
 .empty-state { text-align: center; padding: 44px 20px; color: var(--muted-color); }

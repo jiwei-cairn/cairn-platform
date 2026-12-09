@@ -342,6 +342,7 @@ function renderDashServices() {
       '<td class="num-cell"' + cpuDanger + '>' + fmtPct(rt.cpuPct) + '</td>' +
       '<td class="num-cell"' + memDanger + '>' + fmtMB(rt.memMB) + '</td>' +
       '<td class="text-end text-nowrap">' +
+        (isAbnormal ? '<button class="btn btn-outline-secondary btn-sm me-1" onclick="openServiceEvents(' + s.id + ')">事件</button>' : '') +
         '<button class="btn btn-outline-secondary btn-sm me-1" onclick="openServiceLogs(' + s.id + ')">日志</button>' +
         '<button class="btn btn-outline-secondary btn-sm" onclick="goServiceDetail(' + s.id + ')">查看</button></td>' +
       '</tr>';

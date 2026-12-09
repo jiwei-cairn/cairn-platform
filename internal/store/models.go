@@ -60,12 +60,13 @@ type ServiceRuntime struct {
 
 // EventLog 事件流水（大盘“告警原因”与事件中心的数据源）。
 type EventLog struct {
-	ID        uint      `gorm:"primaryKey" json:"id"`
-	Type      string    `json:"type"`  // start|stop|restart|backoff|alert|upgrade|publish|settings
-	Level     string    `json:"level"` // info | warn | error
-	ServiceID int       `json:"serviceId"`
-	Message   string    `json:"message"`
-	CreatedAt time.Time `json:"-"`
+	ID          uint      `gorm:"primaryKey" json:"id"`
+	Type        string    `json:"type"`  // start|stop|restart|backoff|alert|upgrade|publish|settings
+	Level       string    `json:"level"` // info | warn | error
+	ServiceID   int       `json:"serviceId"`
+	ServiceName string    `json:"serviceName"` // 写入时的服务名；卸载后历史仍能显示
+	Message     string    `json:"message"`
+	CreatedAt   time.Time `gorm:"index" json:"-"`
 }
 
 // UpgradeRecord 升级/安装任务台账（终态才落库；进行中由任务端点内存态呈现，

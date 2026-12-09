@@ -570,7 +570,7 @@ func (e *Engine) event(level, typ string, svcID int, name, msg string) {
 	logx.Module("supervisor").Log(context.Background(), slogLevel(level), msg,
 		"id", svcID, "service", name, "type", typ)
 	e.db.Create(&store.EventLog{
-		Type: typ, Level: level, ServiceID: svcID, Message: msg,
+		Type: typ, Level: level, ServiceID: svcID, ServiceName: name, Message: msg,
 		CreatedAt: time.Now(),
 	})
 }
