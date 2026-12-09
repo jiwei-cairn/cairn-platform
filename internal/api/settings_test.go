@@ -127,6 +127,45 @@ func TestSaveSettingsFirstPublicKeyNeedsNoConfirmation(t *testing.T) {
 	}
 }
 
+// TestSaveSettingsClearPasswordWipesUsername 清除口令时用户名一并清掉，公钥不动。
+func TestSaveSettingsClearPasswordWipesUsername(t *testing.T) {
+	s := newTestServer(t)
+	saveSettingsOK(t, s, `{"ota":{"username":"hub-user","password":"S3cret-plain",
+		"contentKeyId":"content-k1","contentPublicKey":"`+pubA+`"}}`)
+	saveSettingsOK(t, s, `{"clearPassword":true,"ota":{"username":"hub-user","password":""}}`)
+	app := s.Settings.Get()
+	if app.OTA.Password != "" || app.OTA.Username != "" {
+		t.Fatalf("清除口令应同时清掉用户名，得到 user=%q pass=%q", app.OTA.Username, app.OTA.Password)
+	}
+	if app.OTA.ContentPublicKey != pubA || app.OTA.ContentKeyID != "content-k1" {
+		t.Fatalf("清除口令不应动公钥，得到 id=%q key=%q", app.OTA.ContentKeyID, app.OTA.ContentPublicKey)
+	}
+}
+
+// TestSaveSettingsClearPublicKeyNeedsPassword 清除公钥须当前口令，并同时清掉钥匙编号。
+func TestSaveSettingsClearPublicKeyNeedsPassword(t *testing.T) {
+	s := newTestServer(t)
+	saveSettingsOK(t, s, `{"ota":{"username":"hub-user","password":"S3cret-plain",
+		"contentKeyId":"content-k1","contentPublicKey":"`+pubA+`"}}`)
+
+	w := callSettings(t, s, http.MethodPut, `{"clearPublicKey":true}`)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("未确认清除应返回 403，得到 %d: %s", w.Code, w.Body.String())
+	}
+	if got := s.Settings.Get().OTA.ContentPublicKey; got != pubA {
+		t.Fatalf("被拒绝的清除不应生效，得到 %q", got)
+	}
+
+	saveSettingsOK(t, s, `{"clearPublicKey":true,"currentPassword":"S3cret-plain"}`)
+	app := s.Settings.Get()
+	if app.OTA.ContentPublicKey != "" || app.OTA.ContentKeyID != "" {
+		t.Fatalf("确认后应清掉公钥和钥匙编号，得到 id=%q key=%q", app.OTA.ContentKeyID, app.OTA.ContentPublicKey)
+	}
+	if app.OTA.Password != "S3cret-plain" || app.OTA.Username != "hub-user" {
+		t.Fatalf("清除公钥不应动账户，得到 user=%q", app.OTA.Username)
+	}
+}
+
 // TestSaveSettingsRejectsOversizedBody 保存请求体有大小上限。
 func TestSaveSettingsRejectsOversizedBody(t *testing.T) {
 	s := newTestServer(t)

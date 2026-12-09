@@ -77,6 +77,8 @@ func (s *Server) SaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		CurrentPassword string `json:"currentPassword"`
+		ClearPassword   bool   `json:"clearPassword"`
+		ClearPublicKey  bool   `json:"clearPublicKey"`
 	}
 	if err := json.Unmarshal(raw, &body); err != nil {
 		fail(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
@@ -88,18 +90,31 @@ func (s *Server) SaveSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 口令留空 = 不修改：读取视图不下发原值，前端无法回填，由服务端补回。
-	if next.OTA.Password == "" {
+	// 显式 clearPassword 才是清除，并同时清掉用户名（成对规则）。
+	if next.OTA.Password == "" && !body.ClearPassword {
 		next.OTA.Password = prev.OTA.Password
 	}
-	// 公钥留空 = 不修改（清除公钥须同时清空钥匙编号，由校验规则拦住不成对的填写）。
-	if next.OTA.ContentPublicKey == "" && next.OTA.ContentKeyID != "" {
+	// 公钥留空且仍带钥匙编号 = 不修改。clearPublicKey 同时清掉钥匙编号。
+	if next.OTA.ContentPublicKey == "" && next.OTA.ContentKeyID != "" && !body.ClearPublicKey {
 		next.OTA.ContentPublicKey = prev.OTA.ContentPublicKey
 	}
-	// 修改内容公钥须确认当前口令：防止未经授权替换验签信任锚。
+	if body.ClearPassword {
+		next.OTA.Password = ""
+		next.OTA.Username = ""
+	}
+	if body.ClearPublicKey {
+		next.OTA.ContentPublicKey = ""
+		next.OTA.ContentKeyID = ""
+	}
+	// 替换或清除已保存的内容公钥须确认当前口令。确认用的是清除前的口令。
 	// 首次导入（原先没有公钥）不要求确认。
 	if prev.OTA.ContentPublicKey != "" && next.OTA.ContentPublicKey != prev.OTA.ContentPublicKey {
 		if body.CurrentPassword == "" || body.CurrentPassword != prev.OTA.Password {
-			fail(w, http.StatusForbidden, "修改内容公钥需要输入当前口令确认")
+			msg := "修改内容公钥需要输入当前口令确认"
+			if body.ClearPublicKey {
+				msg = "清除内容公钥需要输入当前口令确认"
+			}
+			fail(w, http.StatusForbidden, msg)
 			return
 		}
 	}

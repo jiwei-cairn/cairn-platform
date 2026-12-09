@@ -384,8 +384,11 @@
             </div>
             <div class="settings-field">
               <label for="set-ota-password">口令</label>
-              <input type="password" class="form-control" id="set-ota-password" autocomplete="new-password">
-              <div class="form-text">星号表示已保存的口令；点击输入框可重新输入，不改动则保持原值。</div>
+              <div class="input-group">
+                <input type="password" class="form-control" id="set-ota-password" autocomplete="new-password">
+                <button type="button" class="btn btn-outline-secondary d-none" id="set-ota-password-clear" onclick="markSecretClear('set-ota-password')">清除</button>
+              </div>
+              <div class="form-text">星号表示已保存的口令；留空表示不修改。清除会同时去掉用户名和口令。</div>
             </div>
             <div class="settings-field">
               <label for="set-ota-keyid">内容钥匙编号</label>
@@ -394,15 +397,18 @@
             </div>
             <div class="settings-field">
               <label for="set-ota-pubkey">内容公钥</label>
-              <input type="password" class="form-control" id="set-ota-pubkey" autocomplete="new-password">
-              <div class="invalid-feedback">内容公钥格式无效</div>
-              <div class="form-text">Hub 管理页创建账户时随口令一并交付；市场用户从官方公示获取。星号表示已保存的公钥，点击可重新输入；公钥不明文显示、不可复制。远程安装未导入公钥会被拒绝。</div>
+              <div class="input-group">
+                <input type="password" class="form-control" id="set-ota-pubkey" autocomplete="new-password">
+                <button type="button" class="btn btn-outline-secondary d-none" id="set-ota-pubkey-clear" onclick="markSecretClear('set-ota-pubkey')">清除</button>
+                <div class="invalid-feedback">内容公钥格式无效</div>
+              </div>
+              <div class="form-text">Hub 管理页创建账户时随口令一并交付；市场用户从官方公示获取。星号表示已保存的公钥，留空表示不修改。清除会同时去掉钥匙编号，并需要当前口令确认。远程安装未导入公钥会被拒绝。</div>
             </div>
           </div>
 
           <div class="settings-card">
             <div class="settings-card-head"><i class="bi bi-globe"></i>
-              <div><div class="settings-card-title">Web 服务</div><div class="settings-card-sub">本机监听。监听地址和本机登录以后放在这里，现在没有登录。</div></div>
+              <div><div class="settings-card-title">Web 服务</div><div class="settings-card-sub">本机监听端口。打开控制台即可使用，没有登录页。</div></div>
             </div>
             <div class="settings-field">
               <label for="set-web-port">监听端口 <span class="text-danger">*</span> <span class="badge badge-r d-none" id="set-web-restart-badge">重启生效</span></label>

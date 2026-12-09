@@ -31,21 +31,74 @@ const SECRET_MASK = '************';
 function fillSecret(id, hasStored, emptyPlaceholder) {
   const e = el(id);
   if (!e) return;
+  e.dataset.clear = '';
   if (hasStored) {
     e.type = 'text'; e.value = SECRET_MASK; e.dataset.masked = '1'; e.placeholder = '';
   } else {
     e.type = 'password'; e.value = ''; e.dataset.masked = ''; e.placeholder = emptyPlaceholder || '';
   }
+  syncSecretClearBtn(id, hasStored);
 }
 
-/* bindSecret 点击掩码框 → 清空并转密码输入；空着离开 → 恢复掩码。 */
+/* 已保存的口令/公钥才能清除。留空仍表示不修改。 */
+function syncSecretClearBtn(id, hasStored) {
+  const btn = el(id + '-clear');
+  if (!btn) return;
+  btn.textContent = '清除';
+  btn.classList.toggle('d-none', !hasStored);
+}
+function pairedField(id) {
+  if (id === 'set-ota-password') return el('set-ota-user');
+  if (id === 'set-ota-pubkey') return el('set-ota-keyid');
+  return null;
+}
+function restorePaired(id) {
+  const field = pairedField(id);
+  if (field && field.value === '' && field.dataset.prev != null) field.value = field.dataset.prev;
+}
+/* markSecretClear 标记保存时清除；再点一次撤销。输入新值则改为替换，不再清除。 */
+function markSecretClear(id) {
+  const e = el(id);
+  if (!e) return;
+  if (e.dataset.clear === '1') { undoSecretClear(id); return; }
+  const paired = pairedField(id);
+  if (paired) paired.dataset.prev = paired.value;
+  e.dataset.clear = '1';
+  e.dataset.masked = '';
+  e.type = 'password';
+  e.value = '';
+  e.placeholder = '保存后清除';
+  if (paired) paired.value = '';
+  const btn = el(id + '-clear');
+  if (btn) btn.textContent = '撤销';
+}
+function undoSecretClear(id) {
+  const stored = id === 'set-ota-password' ? hasStoredSecret('ota.password') : hasStoredSecret('ota.contentPublicKey');
+  const ph = id === 'set-ota-pubkey' ? 'MCowBQYDK2VwAyEA…' : '';
+  fillSecret(id, stored, ph);
+  restorePaired(id);
+}
+
+/* bindSecret 点击掩码框 → 清空并转密码输入；空着离开 → 恢复掩码。
+   已点「清除」时不要把掩码填回去。 */
 function bindSecret(id, storedOf) {
   const e = el(id);
   if (!e) return;
   e.addEventListener('focus', () => {
+    if (e.dataset.clear === '1') return;
     if (e.dataset.masked === '1') { e.dataset.masked = ''; e.type = 'password'; e.value = ''; }
   });
+  e.addEventListener('input', () => {
+    if (e.dataset.clear === '1' && e.value !== '') {
+      e.dataset.clear = '';
+      e.placeholder = '';
+      const btn = el(id + '-clear');
+      if (btn) btn.textContent = '清除';
+      restorePaired(id);
+    }
+  });
   e.addEventListener('blur', () => {
+    if (e.dataset.clear === '1') return;
     if (e.value === '' && e.dataset.masked !== '1' && storedOf()) {
       e.type = 'text'; e.value = SECRET_MASK; e.dataset.masked = '1';
     }
@@ -138,6 +191,12 @@ function collectSettings() {
   const typedPub = secretTyped('set-ota-pubkey');
   /* 公钥框未动：不提交公钥，服务端保留原值。 */
   setPath(out, 'ota.contentPublicKey', typedPub);
+  const passEl = el('set-ota-password');
+  const keyEl = el('set-ota-pubkey');
+  out.clearPassword = !!(passEl && passEl.dataset.clear === '1');
+  out.clearPublicKey = !!(keyEl && keyEl.dataset.clear === '1');
+  if (out.clearPassword) out.ota.username = '';
+  if (out.clearPublicKey) out.ota.contentKeyId = '';
   return out;
 }
 function validateSettings(s) {
@@ -154,11 +213,14 @@ function validateSettings(s) {
     add(idOf('ota.serverUrl'), '必须是 http:// 或 https:// 开头的基址（不含 /cairn 路径与尾斜杠）');
   }
   const otaUser = String(s.ota.username || '').trim();
-  /* 口令/公钥未改动时不会出现在提交内容里，成对校验按「是否已保存」判断。 */
-  const otaPass = String(s.ota.password || '') || (hasStoredSecret('ota.password') ? SECRET_MASK : '');
+  /* 口令/公钥未改动时不会出现在提交内容里，成对校验按「是否已保存」判断。
+     点了清除则按空值校验：口令清除必须同时没有用户名，公钥清除必须同时没有钥匙编号。 */
+  const clearingPass = el('set-ota-password') && el('set-ota-password').dataset.clear === '1';
+  const clearingKey = el('set-ota-pubkey') && el('set-ota-pubkey').dataset.clear === '1';
+  const otaPass = clearingPass ? '' : (String(s.ota.password || '') || (hasStoredSecret('ota.password') ? SECRET_MASK : ''));
   if ((otaUser !== '') !== (otaPass !== '')) add(idOf('ota.username'), '用户名和口令需要一起填写');
   const keyId = String(s.ota.contentKeyId || '').trim();
-  const pubKey = String(s.ota.contentPublicKey || '') || (hasStoredSecret('ota.contentPublicKey') ? SECRET_MASK : '');
+  const pubKey = clearingKey ? '' : (String(s.ota.contentPublicKey || '') || (hasStoredSecret('ota.contentPublicKey') ? SECRET_MASK : ''));
   if ((keyId !== '') !== (pubKey !== '')) add(idOf('ota.contentKeyId'), '钥匙编号和内容公钥需要一起填写');
   if (!(s.ota.timeoutSec >= 5 && s.ota.timeoutSec <= 120)) add(idOf('ota.timeoutSec'), 'OTA 超时需在 5–120 秒');
   const port = (p, label) => { if (!(s[p.split('.')[0]] && s[p.split('.')[0]][p.split('.')[1]] >= 1 && s[p.split('.')[0]][p.split('.')[1]] <= 65535)) add(idOf(p), label + '需在 1–65535 之间'); };
@@ -195,9 +257,14 @@ async function saveSettings() {
     return;
   }
   const btn = el('set-save');
-  /* 替换已保存的内容公钥须输入当前口令确认（服务端校验）。 */
-  if (s.ota.contentPublicKey && hasStoredSecret('ota.contentPublicKey')) {
-    const confirmPass = await promptSecret('修改内容公钥', '替换已保存的内容公钥。请输入当前 Hub 口令确认：');
+  /* 替换或清除已保存的内容公钥须输入当前口令确认（服务端校验）。 */
+  const clearingKey = el('set-ota-pubkey') && el('set-ota-pubkey').dataset.clear === '1';
+  if ((s.ota.contentPublicKey || clearingKey) && hasStoredSecret('ota.contentPublicKey')) {
+    const title = clearingKey ? '清除内容公钥' : '修改内容公钥';
+    const hint = clearingKey
+      ? '清除内容公钥和钥匙编号。请输入当前 Hub 口令确认：'
+      : '替换已保存的内容公钥。请输入当前 Hub 口令确认：';
+    const confirmPass = await promptSecret(title, hint);
     if (confirmPass === null) return;
     s.currentPassword = confirmPass;
   }
