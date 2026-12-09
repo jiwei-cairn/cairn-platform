@@ -530,11 +530,29 @@ func writeFileAtomicPath(path string, data []byte, perm os.FileMode) error {
 	if err := os.Chmod(tmpPath, perm); err != nil {
 		logx.Module("api").Warn("调整临时文件权限失败（可能受 umask 影响）", "path", tmpPath, "perm", perm.String(), "err", err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	// 改名时目标文件可能正被别的程序短暂占用（Windows 上常见：杀毒软件或文件索引
+	// 在扫描刚生成的文件），表现为「拒绝访问」。稍等后重试几次，仍失败才报错。
+	if err := renameWithRetry(tmpPath, path); err != nil {
 		_ = os.Remove(tmpPath)
 		return err
 	}
 	return nil
+}
+
+// renameWithRetry 改名，目标被短暂占用时重试。
+func renameWithRetry(oldPath, newPath string) error {
+	const attempts = 6
+	var err error
+	for i := 0; i < attempts; i++ {
+		if err = os.Rename(oldPath, newPath); err == nil {
+			return nil
+		}
+		if i == attempts-1 {
+			break
+		}
+		time.Sleep(time.Duration(i+1) * 50 * time.Millisecond)
+	}
+	return err
 }
 
 // validateConfigContent 把内容写到临时文件后执行 validateCmd（未配置则跳过）。
