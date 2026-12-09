@@ -167,8 +167,9 @@ mark.log-hit { background: var(--hit-bg); color: inherit; padding: 0 1px; border
 
 /* ── Empty state ── */
 .empty-state { text-align: center; padding: 44px 20px; color: var(--muted-color); }
-.empty-state i { font-size: 38px; margin-bottom: 12px; display: block; opacity: .4; }
-.empty-state .btn { color: var(--primary); }
+.empty-state > i { font-size: 38px; margin-bottom: 12px; display: block; opacity: .4; }
+.empty-state .btn { margin-top: 14px; }
+.empty-state .btn i { font-size: 14px; line-height: 1; margin: 0 0.35em 0 0; display: inline-block; opacity: 1; vertical-align: -1px; }
 
 /* ── Form section divider ── */
 .form-section-divider { display: flex; align-items: center; gap: 10px; margin: 22px 0 14px; }

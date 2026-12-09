@@ -86,7 +86,10 @@ func (e *Engine) notifyRunning(serviceID int, name string) {
 }
 
 // Init 平台启动装配：登记期望态 → 认领对齐（孤儿零中断）→ 启动 workers →
-// autoStart 按拓扑序拉起 → 订阅退出事件分发。
+// 自启服务按优先级依次拉起 → 订阅退出事件分发。
+//
+// 平台进程重启和设备上电都走这里。多个开机自启的服务不再同时抢跑：
+// 优先级数值小的先启动，进入运行（或这次启动已经失败）后再拉起下一个。
 func (e *Engine) Init() {
 	var defs []store.Service
 	e.db.Order("priority asc, id asc").Find(&defs)
@@ -124,34 +127,104 @@ func (e *Engine) Init() {
 	for _, w := range workers {
 		w.start()
 	}
-	// autoStart 拓扑拉起（认领的跳过）。
-	for _, id := range e.graph.TopoOrder(defs) {
-		idx := id2idx(defs, id)
-		if idx < 0 {
-			continue // 拓扑序不应出现 defs 之外的 id，兜底防御
-		}
-		def := defs[idx]
-		if def.Enabled && def.AutoStart && !adopted[id] {
-			if w := e.workerByID(id); w != nil {
-				w.send(workerCmd{kind: cmdStart})
-			}
-		}
-	}
 	// 退出事件分发（事件驱动感知；通道关闭即退出）。
 	if ew, ok := e.rt.(runtime.ExitWatcher); ok {
 		go e.dispatch(ew)
 	}
+	// 自启拉起放在后台：按优先级一个一个来，不挡住管理端口对外服务。
+	go e.launchByPriority(defs, adopted)
 	logx.Module("supervisor").Info("监管引擎已启动",
 		"services", len(defs), "adopted", len(adopted))
 }
 
-func id2idx(defs []store.Service, id int) int {
-	for i := range defs {
-		if defs[i].ID == id {
-			return i
+// launchByPriority 按优先级依次拉起开机自启的服务。认领到的孤儿已经在跑，跳过。
+// 数值相同则按服务 id 先后，顺序稳定。
+func (e *Engine) launchByPriority(defs []store.Service, adopted map[int]bool) {
+	batch := make([]store.Service, 0, len(defs))
+	for _, def := range defs {
+		if def.Enabled && def.AutoStart && !adopted[def.ID] {
+			batch = append(batch, def)
 		}
 	}
-	return -1
+	sort.Slice(batch, func(i, j int) bool {
+		if batch[i].Priority != batch[j].Priority {
+			return batch[i].Priority < batch[j].Priority
+		}
+		return batch[i].ID < batch[j].ID
+	})
+	for i, def := range batch {
+		if e.isClosed() {
+			return
+		}
+		w := e.workerByID(def.ID)
+		if w == nil || !w.send(workerCmd{kind: cmdStart}) {
+			logx.Module("supervisor").Warn("按优先级启动未能发出",
+				"id", def.ID, "name", def.Name, "priority", def.Priority)
+			continue
+		}
+		logx.Module("supervisor").Info("按优先级启动",
+			"id", def.ID, "name", def.Name, "priority", def.Priority,
+			"order", i+1, "total", len(batch))
+		if i == len(batch)-1 {
+			return
+		}
+		e.waitBootStage(def)
+	}
+}
+
+// waitBootStage 等当前服务离开本次启动，再允许拉起优先级更靠后的服务。
+// 进入运行或降级视为已经拉起；启动失败、退避或超过该服务自己的启动时限则继续后面的，
+// 避免一个服务把整组卡住。平台正在关闭时立即返回。
+//
+// 服务收到启动指令后会先进 waiting 做依赖检查：依赖已就绪的紧接着就进入
+// starting，这里照常等它；停在 waiting 是因为依赖没就绪的，它等的依赖可能排在
+// 本次启动序列的后面，在这里等它就是让两者互相等待，直到超时。这种情况放行
+// 后面的服务，它会在依赖运行后由对账循环自动继续启动。
+func (e *Engine) waitBootStage(def store.Service) {
+	budget := bootBudget(ParsePolicy(def))
+	deadline := time.Now().Add(budget)
+	for {
+		if e.isClosed() {
+			return
+		}
+		w := e.workerByID(def.ID)
+		if w == nil {
+			return
+		}
+		switch State(w.snapshot().State) {
+		case StateStarting:
+			// 正在启动：等它出结果。
+		case StateRunning, StateDegraded, StateBackoff, StateFailed:
+			return
+		case StateWaiting:
+			if !e.depsReady(def.ID) {
+				return // 在等一个还没启动的依赖：不挡后面的服务
+			}
+		case StateStopped, StateStopping:
+			// 尚未处理到启动指令（指令刚发出，状态还是 stopped）：继续等它进入启动。
+		}
+		if time.Now().After(deadline) {
+			logx.Module("supervisor").Warn("按优先级启动等待超时，继续下一个",
+				"id", def.ID, "name", def.Name, "budget", budget.String())
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// bootBudget 单个服务在启动序列里最多占用的时间，与 worker 的启动验证超时一致。
+func bootBudget(p Policy) time.Duration {
+	d := time.Duration(p.IntervalSec+p.ReadyHoldSec+p.TimeoutSec)*time.Second + startTimeoutPad
+	if d < 15*time.Second {
+		d = 15 * time.Second
+	}
+	return d
+}
+
+func (e *Engine) isClosed() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.closed
 }
 
 func (e *Engine) dispatch(ew runtime.ExitWatcher) {

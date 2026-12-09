@@ -83,7 +83,7 @@ function emptyState(icon, text, extra) {
 }
 function errorState(msg, retryExpr) {
   return '<div class="empty-state"><i class="bi bi-exclamation-circle"></i><div>' + escapeHtml(msg) + '</div>' +
-    '<button class="btn btn-outline-secondary btn-sm mt-2" onclick="' + retryExpr + '"><i class="bi bi-arrow-clockwise me-1"></i>重试</button></div>';
+    '<button type="button" class="btn btn-outline-secondary btn-sm text-nowrap" onclick="' + retryExpr + '"><i class="bi bi-arrow-clockwise"></i>重试</button></div>';
 }
 
 /* ── 轮询 ── */

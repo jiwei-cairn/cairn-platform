@@ -13,6 +13,11 @@ import (
 
 // fakeRuntime 是状态机测试用的进程管理器：可设定「停止失败」，
 // 可手动触发退出事件，记录调用次数。
+type startMark struct {
+	name string
+	at   time.Time
+}
+
 type fakeRuntime struct {
 	mu        sync.Mutex
 	running   map[string]bool
@@ -22,6 +27,8 @@ type fakeRuntime struct {
 	starts    int
 	killAll   int
 	stops     int
+	startLog  []startMark
+	adopt     map[string]bool // 按服务名认领，模拟平台重启后进程仍在
 }
 
 func newFakeRuntime() *fakeRuntime {
@@ -39,8 +46,23 @@ func (f *fakeRuntime) Start(name string, _ time.Duration) error {
 	f.mu.Lock()
 	f.running[name] = true
 	f.starts++
+	f.startLog = append(f.startLog, startMark{name: name, at: time.Now()})
 	f.mu.Unlock()
 	return nil
+}
+
+func (f *fakeRuntime) Adopt(def runtime.UnitDef) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.adopt[def.Name]
+}
+
+func (f *fakeRuntime) startMarks() []startMark {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]startMark, len(f.startLog))
+	copy(out, f.startLog)
+	return out
 }
 func (f *fakeRuntime) Stop(name string, _ time.Duration) error {
 	f.mu.Lock()
