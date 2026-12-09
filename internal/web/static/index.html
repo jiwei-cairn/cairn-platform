@@ -627,6 +627,23 @@
             </div>
           </div>
 
+          <div class="form-section-divider"><span><i class="bi bi-heart-pulse me-1"></i>就绪探测</span></div>
+          <div class="row g-3">
+            <div class="col-md-4">
+              <label class="form-label fw-semibold" for="sm-healthType">探测方式<span class="field-hint" tabindex="0" data-bs-toggle="tooltip" title="不探测：进程还在就视为就绪。TCP：等到端口能连上，适合 nats、MQTT、redis。HTTP：等到地址返回成功，适合自带网页的服务。">?</span></label>
+              <select class="form-select" id="sm-healthType" onchange="onSmHealthTypeChange()">
+                <option value="none">不探测</option>
+                <option value="tcp">TCP 端口</option>
+                <option value="http">HTTP</option>
+              </select>
+            </div>
+            <div class="col-md-8 d-none" id="sm-healthTarget-wrap">
+              <label class="form-label fw-semibold" for="sm-healthTarget">探测目标 <span class="text-danger">*</span><span class="field-hint" tabindex="0" data-bs-toggle="tooltip" title="TCP 填主机:端口，如 127.0.0.1:4222。HTTP 填 http:// 或 https:// 地址。">?</span></label>
+              <input type="text" class="form-control" id="sm-healthTarget" placeholder="127.0.0.1:4222" autocomplete="off">
+              <div class="invalid-feedback">TCP 或 HTTP 必须填写探测目标</div>
+            </div>
+          </div>
+
           <div class="form-section-divider"><span><i class="bi bi-journal-text me-1"></i>采集日志轮转</span></div>
           <div class="row g-3">
             <div class="col-md-3">

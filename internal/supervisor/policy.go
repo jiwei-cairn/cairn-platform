@@ -77,7 +77,13 @@ func ParsePolicy(def store.Service) Policy {
 		DegradedRestartSec int    `json:"degradedRestartSec"`
 	}
 	if json.Unmarshal(def.HealthCheck, &hc) == nil {
-		if hc.Type == "http" || hc.Type == "tcp" {
+		switch hc.Type {
+		case "", "none":
+			// 缺省与显式不探测都保持 none。
+		case "http", "tcp":
+			p.HealthType = hc.Type
+		default:
+			// 保留原样，让探针失败。不能改写成 none，否则写错类型的服务会被当成已就绪。
 			p.HealthType = hc.Type
 		}
 		p.HealthTarget = hc.Target

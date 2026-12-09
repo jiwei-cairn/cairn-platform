@@ -160,6 +160,9 @@ func (s *Server) validateManifest(m *ServiceManifest, ov installOverrides) []ins
 	if strings.Contains(m.Binary, "..") || filepath.IsAbs(m.Binary) {
 		issues = append(issues, installIssue{"error", "binary", "binary 必须是包内相对路径"})
 	}
+	if err := acceptHealthCheck(m.HealthCheck); err != nil {
+		issues = append(issues, installIssue{"error", "healthCheck", err.Error()})
+	}
 	// 客户端回传的暂存路径必须落在服务端上传暂存目录内：否则可把
 	// data/cairn.db、系统任意文件复制进服务仓库（V1 无认证，危害放大）。
 	// 基准与回传路径必须同为绝对形态再比对：开发形态（Root() 回落 CWD）下

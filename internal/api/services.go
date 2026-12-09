@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -244,6 +246,61 @@ func acceptRestartPolicy(raw []byte) error {
 	return nil
 }
 
+// acceptHealthCheck 只接受 none / tcp / http。
+// tcp 与 http 必须带可用目标；不认识的类型直接拒绝，不能落成「不探测」。
+// 空内容与 null 跳过（新建走默认不探测，更新沿用已保存的探测）。
+func acceptHealthCheck(raw []byte) error {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil
+	}
+	var hc struct {
+		Type   string `json:"type"`
+		Target string `json:"target"`
+	}
+	if json.Unmarshal(raw, &hc) != nil {
+		return fmt.Errorf("healthCheck 必须是对象")
+	}
+	switch strings.TrimSpace(hc.Type) {
+	case "", "none":
+		return nil
+	case "tcp":
+		return checkTCPTarget(hc.Target)
+	case "http":
+		return checkHTTPTarget(hc.Target)
+	default:
+		return fmt.Errorf("healthCheck.type 只支持 none / tcp / http（收到 %q）", hc.Type)
+	}
+}
+
+func checkTCPTarget(target string) error {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(target))
+	if err != nil || host == "" {
+		return fmt.Errorf("healthCheck.target 必须是 host:port")
+	}
+	n, convErr := strconv.Atoi(port)
+	if convErr != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("healthCheck.target 端口需在 1–65535")
+	}
+	// SplitHostPort 只按冒号拆分，不检查主机名本身：含空白、斜杠或路径分隔符的
+	// 写法能通过拆分但永远连不上，服务会被一直判为未就绪而反复重启。
+	if strings.ContainsAny(host, " \t/\\") || strings.Contains(host, "..") {
+		return fmt.Errorf("healthCheck.target 的主机名不合法: %q", host)
+	}
+	return nil
+}
+
+func checkHTTPTarget(target string) error {
+	t := strings.TrimSpace(target)
+	if !strings.HasPrefix(t, "http://") && !strings.HasPrefix(t, "https://") {
+		return fmt.Errorf("healthCheck.target 必须是 http:// 或 https:// 开头")
+	}
+	u, err := url.Parse(t)
+	if err != nil || u.Host == "" {
+		return fmt.Errorf("healthCheck.target 必须是 http:// 或 https:// 开头的地址")
+	}
+	return nil
+}
+
 // SaveService 创建或更新服务定义。
 // id==0 视为新建；更新保留 CreatedAt；dependsOn 引用与环检测返回 400。
 func (s *Server) SaveService(w http.ResponseWriter, r *http.Request) {
@@ -285,6 +342,10 @@ func (s *Server) SaveService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := acceptRestartPolicy(p.RestartPolicy); err != nil {
+		fail(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := acceptHealthCheck(p.HealthCheck); err != nil {
 		fail(w, http.StatusBadRequest, err.Error())
 		return
 	}

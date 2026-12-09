@@ -359,6 +359,26 @@ func manifestFor(mindisk int, minPlatform string) *pack.Manifest {
 	}
 }
 
+func TestPrecheckDeployRejectsBadHealth(t *testing.T) {
+	config.ResetRootForTest(t.TempDir())
+	s := &Server{}
+	m := manifestFor(0, "")
+	m.HealthCheck = json.RawMessage(`{"type":"tcp"}`)
+	err := s.precheckDeploy(m)
+	if err == nil || !strings.Contains(err.Error(), "host:port") {
+		t.Fatalf("没有目标的 TCP 探测应被拒绝，实际 %v", err)
+	}
+	m.HealthCheck = json.RawMessage(`{"type":"TCP","target":"127.0.0.1:4222"}`)
+	err = s.precheckDeploy(m)
+	if err == nil || !strings.Contains(err.Error(), "healthCheck.type") {
+		t.Fatalf("无法识别的探测类型应被拒绝，实际 %v", err)
+	}
+	m.HealthCheck = json.RawMessage(`{"type":"tcp","target":"127.0.0.1:4222"}`)
+	if err = s.precheckDeploy(m); err != nil {
+		t.Fatalf("合法 TCP 探测不应被拒绝: %v", err)
+	}
+}
+
 func TestPrecheckDeployDisk(t *testing.T) {
 	config.ResetRootForTest(t.TempDir())
 	s := &Server{}

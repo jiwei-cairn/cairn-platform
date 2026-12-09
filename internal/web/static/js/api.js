@@ -59,8 +59,24 @@ function serviceFromRow(r) {
     logMaxSizeMB: toNum(lp.maxSizeMB, 10), logMaxBackups: toNum(lp.maxBackups, 3),
   };
 }
+/* 只改探测方式和目标，间隔、超时、失败次数沿用已保存的值。 */
+function healthCheckFromForm(f) {
+  const row = svcById(f.id) || {};
+  const prev = row.healthCheck && typeof row.healthCheck === 'object' && !Array.isArray(row.healthCheck)
+    ? row.healthCheck : {};
+  const known = f.healthType === 'none' || f.healthType === 'tcp' || f.healthType === 'http';
+  const type = known ? f.healthType : (f.healthType || 'none');
+  const out = Object.assign({
+    type: 'none', target: '',
+    intervalSec: 10, timeoutSec: 3, readyHoldSec: 5,
+    failuresThreshold: 3, degradedRestartSec: 30,
+  }, prev);
+  out.type = type;
+  out.target = (type === 'tcp' || type === 'http') ? String(f.healthTarget || '').trim() : '';
+  return out;
+}
 function serviceToPayload(f) {
-  /* 编辑提交：不可编辑字段（exePath/workDir/依赖/健康检查/配置文件）从现有定义透传。 */
+  /* 编辑提交：不可编辑字段（exePath/workDir/依赖/配置文件）从现有定义透传。 */
   const row = svcById(f.id) || {};
   const env = {};
   String(f.envText || '').split('\n').map(s => s.trim()).filter(Boolean).forEach(line => {
@@ -79,7 +95,7 @@ function serviceToPayload(f) {
     args: String(f.argsText || '').split('\n').map(s => s.trim()).filter(Boolean),
     env,
     restartPolicy,
-    healthCheck: row.healthCheck || { type: 'none' },
+    healthCheck: healthCheckFromForm(f),
     configFile: row.configFile || {},
     logPolicy: { maxSizeMB: toNum(f.logMaxSizeMB, 10), maxBackups: toNum(f.logMaxBackups, 3) },
     dependsOn: (row.dependsOn || []).map(Number),

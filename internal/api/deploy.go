@@ -52,6 +52,9 @@ func (s *Server) precheckDeploy(m *pack.Manifest) error {
 	if err := acceptRestartPolicy(m.RestartPolicy); err != nil {
 		return fmt.Errorf("安装包不合规：%w", err)
 	}
+	if err := acceptHealthCheck(m.HealthCheck); err != nil {
+		return fmt.Errorf("安装包不合规：%w", err)
+	}
 
 	// ── 平台版本下限（package-format.md §4 minPlatformVersion）──
 	// 语义化比较：本机平台版本 < 包要求 → 拒绝。生产构建经 ldflags 注入

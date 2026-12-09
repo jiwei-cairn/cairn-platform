@@ -2,7 +2,7 @@
    ② service 微服务管理：model-card 列表 + 新建/编辑 Modal（精简版）+ 启停/重启/卸载
    - 新建 = 统一安装：主程序/依赖文件/初始配置三上传框 → manifest 说明卡 → 安装管线
    - 重启策略 periodic（固定周期，最小 3s）/ backoff（指数 2s→300s）
-   - 健康检查内置 L1（fork 进程存活），无需配置
+   - 就绪探测：不探测 / TCP / HTTP。间隔与失败次数沿用已保存的值，表单不改
    ══════════════════════════════════════════════ */
 
 let smBaseline = '';
@@ -11,9 +11,9 @@ let smConfirmedClose = false;
 /* 上传暂存（新建模式）：{main:{name,path}, extras:[{name,path}], config:{name,path}} */
 let smUploads = { main: null, extras: [], config: null };
 
-/* ── 表单字段映射（与表单 DOM 一致；精简后无 exePath/workDir/健康检查/依赖/配置文件项） ── */
-const SM_TEXT = { name: 'sm-name', summary: 'sm-summary', webUrl: 'sm-webUrl', version: 'sm-version', argsText: 'sm-args', envText: 'sm-env' };
-const SM_SELECT = { serviceType: 'sm-serviceType', restartMode: 'sm-restartMode', arch: 'sm-arch' };
+/* ── 表单字段映射（与表单 DOM 一致；精简后无 exePath/workDir/依赖/配置文件项） ── */
+const SM_TEXT = { name: 'sm-name', summary: 'sm-summary', webUrl: 'sm-webUrl', version: 'sm-version', argsText: 'sm-args', envText: 'sm-env', healthTarget: 'sm-healthTarget' };
+const SM_SELECT = { serviceType: 'sm-serviceType', restartMode: 'sm-restartMode', arch: 'sm-arch', healthType: 'sm-healthType' };
 const SM_NUM = { priority: 'sm-priority', periodicSec: 'sm-periodicSec', maxRetries: 'sm-maxRetries', windowSec: 'sm-windowSec', backoffBase: 'sm-backoffBase', backoffMax: 'sm-backoffMax', logMaxSizeMB: 'sm-logMaxSizeMB', logMaxBackups: 'sm-logMaxBackups' };
 
 function defaultServiceForm() {
@@ -23,10 +23,12 @@ function defaultServiceForm() {
     enabled: true, autoStart: true, priority: 100,
     argsText: '', envText: '',
     restartMode: 'backoff', periodicSec: 3, maxRetries: 0, windowSec: 0, backoffBase: 2, backoffMax: 300,
+    healthType: 'none', healthTarget: '',
     logMaxSizeMB: 10, logMaxBackups: 3,
   };
 }
 function fillSmForm(f) {
+  syncUnknownHealthType(f.healthType);
   Object.keys(SM_TEXT).forEach(k => setVal(SM_TEXT[k], f[k] ?? ''));
   Object.keys(SM_SELECT).forEach(k => setVal(SM_SELECT[k], f[k] ?? ''));
   Object.keys(SM_NUM).forEach(k => setVal(SM_NUM[k], f[k] ?? 0));
@@ -92,6 +94,14 @@ function validateSmForm(f) {
   else if (!/^[a-z0-9][a-z0-9._-]{0,63}$/.test(f.name)) issues.push({ field: 'sm-name', message: '仅允许小写字母/数字/._-，且以字母或数字开头（最长 64）' });
   if ((f.summary || '').length > 40) issues.push({ field: 'sm-summary', message: '摘要最长 40 个字符' });
   if (f.webUrl && !/^https?:\/\/.+/.test(f.webUrl)) issues.push({ field: 'sm-webUrl', message: '需以 http:// 或 https:// 开头' });
+  if (f.healthType !== 'none' && f.healthType !== 'tcp' && f.healthType !== 'http') {
+    issues.push({ field: 'sm-healthType', message: '只支持不探测、TCP、HTTP' });
+  } else if (f.healthType === 'tcp' || f.healthType === 'http') {
+    const target = (f.healthTarget || '').trim();
+    if (!target) issues.push({ field: 'sm-healthTarget', message: 'TCP 或 HTTP 必须填写探测目标' });
+    else if (f.healthType === 'tcp' && !tcpTargetOk(target)) issues.push({ field: 'sm-healthTarget', message: '需是 host:port，端口 1–65535' });
+    else if (f.healthType === 'http' && !httpTargetOk(target)) issues.push({ field: 'sm-healthTarget', message: '需以 http:// 或 https:// 开头' });
+  }
   const isNew = !f.id;
   if (isNew) {
     if (!f.version) issues.push({ field: 'sm-version', message: '初始版本必填' });
@@ -242,6 +252,7 @@ function openServiceModal(id) {
   if (isWindowsPlatform()) mainInput.accept = '.exe,application/octet-stream';
   else mainInput.accept = '';
   onSmRestartModeChange();
+  onSmHealthTypeChange();
   setText('sm-title', row ? svcDisplayName(row) : '新建服务');
   const badge = el('sm-state-badge');
   if (row) {
@@ -388,6 +399,49 @@ async function onSmFilesPick(kind, input) {
   }
 }
 
+/* 库里若是无法识别的类型，保留在下拉里，保存时拒绝，避免被改写成不探测。 */
+function syncUnknownHealthType(type) {
+  const sel = el('sm-healthType');
+  if (!sel) return;
+  sel.querySelectorAll('option[data-unknown]').forEach(o => o.remove());
+  if (type && type !== 'none' && type !== 'tcp' && type !== 'http') {
+    const o = document.createElement('option');
+    o.value = type;
+    o.dataset.unknown = '1';
+    o.textContent = type + '（无法识别）';
+    sel.appendChild(o);
+  }
+}
+function tcpTargetOk(raw) {
+  const m = /^(.*):(\d+)$/.exec(String(raw || '').trim());
+  if (!m) return false;
+  const host = m[1];
+  const port = Number(m[2]);
+  if (!host || host.includes('/') || /\s/.test(host)) return false;
+  if (port < 1 || port > 65535) return false;
+  if (host.startsWith('[') !== host.endsWith(']')) return false;
+  if (host.startsWith('[') && host.length < 3) return false;
+  return true;
+}
+function httpTargetOk(raw) {
+  const t = String(raw || '').trim();
+  if (!/^https?:\/\/.+/.test(t)) return false;
+  try {
+    const u = new URL(t);
+    return (u.protocol === 'http:' || u.protocol === 'https:') && !!u.host;
+  } catch (e) {
+    return false;
+  }
+}
+/* 探测方式为不探测时收起目标；TCP / HTTP 才要求填写。 */
+function onSmHealthTypeChange() {
+  const type = val('sm-healthType');
+  const wrap = el('sm-healthTarget-wrap');
+  if (wrap) wrap.classList.toggle('d-none', type !== 'tcp' && type !== 'http');
+  const input = el('sm-healthTarget');
+  if (input) input.placeholder = type === 'http' ? 'http://127.0.0.1:8080/health' : '127.0.0.1:4222';
+}
+
 /* ── 重启模式联动 ── */
 function onSmRestartModeChange() {
   const periodic = val('sm-restartMode') === 'periodic';
@@ -429,8 +483,11 @@ async function saveService() {
     /* toast 逐条列出无效字段名与原因，不再只报数量 */
     const detail = issues.map(it => {
       const input = el(it.field);
-      const label = input ? (input.closest('.col-md-')?.querySelector('.form-label')?.textContent?.replace('*','').trim() || it.field) : it.field;
-      return label + '：' + it.message;
+      const labelEl = input && input.closest('[class*="col-"]') && input.closest('[class*="col-"]').querySelector('.form-label');
+      const label = labelEl
+        ? (labelEl.childNodes[0] ? labelEl.childNodes[0].textContent : labelEl.textContent).replace('*', '').trim()
+        : it.field;
+      return (label || it.field) + '：' + it.message;
     }).join('；');
     showToast('danger', detail, { duration: 6000 });
     return;
@@ -490,6 +547,7 @@ function buildInstallRequest(f) {
     args, env,
     webUrl: (f.webUrl || '').trim(),
     restartPolicy,
+    healthCheck: healthCheckFromForm(f),
     logPolicy: { maxSizeMB: toNum(f.logMaxSizeMB, 10), maxBackups: toNum(f.logMaxBackups, 3) },
     extraFiles: smUploads.extras.map(x => x.name),
   };

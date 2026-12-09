@@ -11,15 +11,19 @@ import (
 // Prober 探针函数签名：目标 + 超时 → 错误（nil = 通过）。
 type Prober func(target string, timeout time.Duration) error
 
-// New 按类型构造探针；none 返回恒通过。
+// New 按类型构造探针。none 与空类型恒通过；不认识的类型失败，而不是当成不探测。
 func New(kind string) Prober {
 	switch kind {
 	case "http":
 		return HTTP
 	case "tcp":
 		return TCP
-	default:
+	case "", "none":
 		return func(string, time.Duration) error { return nil }
+	default:
+		return func(string, time.Duration) error {
+			return fmt.Errorf("不支持的探针类型 %q", kind)
+		}
 	}
 }
 
