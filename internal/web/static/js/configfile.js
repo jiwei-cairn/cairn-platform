@@ -2,9 +2,9 @@
    配置编辑器（configfile-modal）
    读 / 改 / 保存（保存后自动重启服务加载新配置）
    数据：GET/PUT /api/services/{id}/configfile(+apply)
-   交互约定：只有「保存」一个动作，无快捷键、无校验按钮。
-   业务闭环：保存 → 重启 → 服务起不来则由卡片的运行监控告警，
-   用户据退出原因重新编辑保存即可。
+   交互约定：只有「保存」一个动作，无快捷键、无单独的校验按钮。
+   安装包声明了 validateCmd 时，保存前由服务端执行；失败则不写入、不重启，
+   命令输出留在编辑框下方。未声明时仍是直接保存再重启。
    ══════════════════════════════════════════════ */
 
 let cfCtx = null; /* { svcId, path, modifiedAt, original } */
@@ -22,6 +22,7 @@ async function openConfigfile(svcId) {
   setHtml('cf-state', loadingState('配置文件读取中…'));
   el('cf-editor').value = '';
   el('cf-editor').disabled = true;
+  showCfValidate('');
   el('cf-dirty').classList.add('d-none');
   const reload = el('cf-reload');
   if (reload) reload.classList.add('d-none');
@@ -114,18 +115,25 @@ function onCfInput() {
   setText('cf-status', '已修改 · 未保存');
 }
 
-/* ── 保存：写盘 → 重启服务加载新配置 ──
+function showCfValidate(text) {
+  const box = el('cf-validate');
+  if (!box) return;
+  if (!text) { box.textContent = ''; box.classList.add('d-none'); return; }
+  box.textContent = text;
+  box.classList.remove('d-none');
+}
+
+/* ── 保存：有校验命令则先校验，通过后再写盘并重启 ──
  *
- * 单一动作（需求定稿）：没有「仅保存」与「保存并生效」之分，也没有校验按钮。
- * 语义：先落盘（含自动备份），再重启服务。服务若因配置错误起不来，
- * 运行监控会把状态推到 failed/backoff 并在卡片上显示告警与退出原因——
- * 用户据此重新编辑保存即完成闭环。
+ * 单一动作：没有「仅保存」与「保存并生效」之分，也没有单独的校验按钮。
+ * 安装包未声明 validateCmd 时直接落盘再重启。
  */
 async function cfSave() {
   if (!cfCtx) return;
   const btn = el('cf-save');
   const content = el('cf-editor').value;
   if (content === cfCtx.original) { showToast('info', '内容未修改'); return; }
+  showCfValidate('');
   btnBusy(btn, '保存中…');
   try {
     const d = await apiPut('/services/' + cfCtx.svcId + '/configfile', {
@@ -151,8 +159,14 @@ async function cfSave() {
     renderServiceCards();
     if (currentSection === 'dash') refreshDashboard();
   } catch (e) {
-    showToast('danger', '保存失败：' + e.message);
-    if ((e.status === 409) && /外部修改/.test(e.message)) {
+    if (e && e.output) {
+      showCfValidate(e.output);
+      setText('cf-status', '校验未通过，未写入');
+      showToast('danger', '配置校验未通过，未写入、未重启');
+    } else {
+      showToast('danger', '保存失败：' + e.message);
+    }
+    if ((e.status === 409) && /外部修改/.test(e.message || '')) {
       setText('cf-status', '文件在外部被改过。重新加载后再保存。');
       const reload = el('cf-reload');
       if (reload) reload.classList.remove('d-none');

@@ -2,10 +2,17 @@
 package api
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/jiwei-cairn/cairn-platform/internal/config"
 	"github.com/jiwei-cairn/cairn-platform/internal/store"
 
@@ -111,5 +118,106 @@ func TestLocateConfigFileEmpty(t *testing.T) {
 	def := &store.Service{Name: "svc", ConfigFile: []byte(`{"applyMode":"restart"}`)}
 	if _, _, _, err := s.locateConfigFile(def); err == nil {
 		t.Fatal("未配置路径应报错")
+	}
+}
+
+func shellValidateCmd(fail bool) string {
+	if goruntime.GOOS == "windows" {
+		if fail {
+			return "echo bad-config& exit /b 1"
+		}
+		return "exit /b 0"
+	}
+	if fail {
+		return "echo bad-config; exit 1"
+	}
+	return "exit 0"
+}
+
+func seedCfgService(t *testing.T, s *Server, validateCmd string) (int, string) {
+	t.Helper()
+	conf := seedConfigFile(t, "cfg-demo", "config/app.conf")
+	raw, err := json.Marshal(map[string]string{
+		"path":        "config/app.conf",
+		"validateCmd": validateCmd,
+		"applyMode":   "restart",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := store.Service{Name: "cfg-demo", Version: "1.0.0", Enabled: true, ConfigFile: raw}
+	if err := s.DB.Create(&def).Error; err != nil {
+		t.Fatal(err)
+	}
+	return def.ID, conf
+}
+
+func callPutConfig(t *testing.T, s *Server, id int, content string) *httptest.ResponseRecorder {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"content": content})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rctx := chi.NewRouteContext()
+	rctx.URLParams.Add("id", strconv.Itoa(id))
+	req := httptest.NewRequest(http.MethodPut, "/api/services/"+strconv.Itoa(id)+"/configfile", bytes.NewReader(body))
+	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
+	w := httptest.NewRecorder()
+	s.PutConfigfile(w, req)
+	return w
+}
+
+// TestPutConfigfileRejectsWhenValidateFails 校验命令失败时不写入。
+func TestPutConfigfileRejectsWhenValidateFails(t *testing.T) {
+	s := newTestServer(t)
+	id, conf := seedCfgService(t, s, shellValidateCmd(true))
+	w := callPutConfig(t, s, id, "port: 1\n")
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("校验失败应返回 400，得到 %d: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !bytes.Contains(w.Body.Bytes(), []byte("配置校验未通过")) || !bytes.Contains(w.Body.Bytes(), []byte("bad-config")) {
+		t.Fatalf("应带回命令输出: %s", body)
+	}
+	got, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "port: 4222" {
+		t.Fatalf("校验失败不应改文件，得到 %q", got)
+	}
+}
+
+// TestPutConfigfileSavesWhenValidatePasses 校验通过后才写入。
+func TestPutConfigfileSavesWhenValidatePasses(t *testing.T) {
+	s := newTestServer(t)
+	id, conf := seedCfgService(t, s, shellValidateCmd(false))
+	w := callPutConfig(t, s, id, "port: 9\n")
+	if w.Code != http.StatusOK {
+		t.Fatalf("校验通过应保存，得到 %d: %s", w.Code, w.Body.String())
+	}
+	got, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "port: 9\n" {
+		t.Fatalf("文件应更新，得到 %q", got)
+	}
+}
+
+// TestPutConfigfileSavesWhenNoValidateCmd 没声明校验命令时仍直接保存。
+func TestPutConfigfileSavesWhenNoValidateCmd(t *testing.T) {
+	s := newTestServer(t)
+	id, conf := seedCfgService(t, s, "")
+	w := callPutConfig(t, s, id, "port: 7\n")
+	if w.Code != http.StatusOK {
+		t.Fatalf("未配置校验命令应直接保存，得到 %d: %s", w.Code, w.Body.String())
+	}
+	got, err := os.ReadFile(conf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "port: 7\n" {
+		t.Fatalf("文件应更新，得到 %q", got)
 	}
 }

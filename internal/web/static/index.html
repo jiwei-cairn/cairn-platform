@@ -693,9 +693,10 @@
         </div>
         <div id="cf-state"></div>
         <textarea class="code-editor" id="cf-editor" spellcheck="false" oninput="onCfInput()" aria-label="配置文件编辑器"></textarea>
+        <pre id="cf-validate" class="cf-validate d-none"></pre>
         <div class="info-banner mt-2">
           <i class="bi bi-info-circle me-2" style="color:var(--primary)"></i>
-          保存后服务会重启以加载新配置。只保留一份最后正常配置：下一次启动验证通过后，会用那次的配置覆盖这一份。
+          保存时，若安装包声明了校验命令，会先执行；没通过则不写入、不重启，命令输出显示在编辑框下方。通过后服务会重启以加载新配置。只保留一份最后正常配置：下一次启动验证通过后，会用那次的配置覆盖这一份。
         </div>
         <div class="form-section-divider mt-4"><span><i class="bi bi-clock-history me-1"></i>最后正常配置（只留一份，下次成功启动会覆盖）</span></div>
         <div class="table-responsive">

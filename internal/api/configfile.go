@@ -233,14 +233,29 @@ func (s *Server) PutConfigfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// dryRun：只做校验（写临时文件跑 validateCmd），不落盘。
+	// 安装包声明了 validateCmd 时先跑。保存失败则不落盘、不重启。
+	// 未声明时直接写入。dryRun 只回传结果，不改文件。
+	out, vErr := s.validateConfigContent(def, req.Content)
 	if req.DryRun {
-		out, vErr := s.validateConfigContent(def, req.Content)
 		if vErr != nil {
 			ok(w, map[string]any{"ok": false, "output": out})
 			return
 		}
 		ok(w, map[string]any{"ok": true, "output": out})
+		return
+	}
+	if vErr != nil {
+		detail := strings.TrimSpace(out)
+		if detail == "" {
+			detail = vErr.Error()
+		} else {
+			detail = detail + "\n" + vErr.Error()
+		}
+		writeJSON(w, http.StatusBadRequest, map[string]any{
+			"code":   http.StatusBadRequest,
+			"msg":    "配置校验未通过",
+			"output": detail,
+		})
 		return
 	}
 

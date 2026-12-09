@@ -7,6 +7,7 @@ class ApiError extends Error {
     this.name = 'ApiError';
     this.status = status || 0;
     this.issues = (payload && payload.issues) || [];
+    this.output = (payload && payload.output) || '';
   }
   get hasIssues() { return this.issues.length > 0; }
 }
