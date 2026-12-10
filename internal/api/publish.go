@@ -17,15 +17,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
-	"github.com/jiwei-cairn/cairn-platform/internal/store"
-
-	"github.com/go-chi/chi/v5"
-	"gorm.io/gorm"
 )
 
 // publishUploadTimeout 发布上传超时（大包走局域网/公网，给足余量；
@@ -77,18 +72,8 @@ func probeHub(base string, cred hubCred) error {
 
 // PublishService POST /api/services/{id}/publish：发布当前服务到服务端。
 func (s *Server) PublishService(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, "无效的 ID")
-		return
-	}
-	var def store.Service
-	if err := s.DB.First(&def, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(w, http.StatusNotFound, "服务不存在")
-		} else {
-			fail(w, http.StatusInternalServerError, err.Error())
-		}
+	_, def, loaded := s.loadService(w, r)
+	if !loaded {
 		return
 	}
 	cfg := s.Settings.Get()
@@ -104,7 +89,7 @@ func (s *Server) PublishService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pkgPath, name, err := s.buildExportPackage(&def)
+	pkgPath, name, err := s.buildExportPackage(def)
 	if err != nil {
 		fail(w, http.StatusConflict, err.Error())
 		return
@@ -144,7 +129,7 @@ func (e *hubHTTPError) Error() string {
 	return fmt.Sprintf("服务端拒绝（HTTP %d）：%s", e.code, e.body)
 }
 
-// uploadToHub 把本地包 multipart 流式上传到 hub /publish。
+// uploadToHub 把本地包流式上传到 hub 的 /publish。
 // 返回 hub 响应中的 data 字段（发布结果 JSON：name/version/canonical/sha256/sizeBytes/idempotent）。
 func uploadToHub(baseURL, pkgPath string, cred hubCred) (json.RawMessage, error) {
 	base := cleanOtaBase(baseURL)
@@ -156,15 +141,18 @@ func uploadToHub(baseURL, pkgPath string, cred hubCred) (json.RawMessage, error)
 		return nil, err
 	}
 	defer f.Close()
+	return postFileToHub(base+"/publish", filepath.Base(pkgPath), f, cred)
+}
 
-	// 流式 multipart（不整包进内存）：管道 + chunked 上传，
-	// hub 侧 MaxBytesReader + ParseMultipartForm 照常消费。
+// postFileToHub 用 multipart 把一个文件流式上传到 hub（不整包进内存），返回响应里的 data。
+// 服务发布与套件发布共用：两者只有路径、文件名和数据来源不同。
+func postFileToHub(url, filename string, content io.Reader, cred hubCred) (json.RawMessage, error) {
 	pr, pw := io.Pipe()
 	mw := multipart.NewWriter(pw)
 	go func() {
-		w, err := mw.CreateFormFile("file", filepath.Base(pkgPath))
+		w, err := mw.CreateFormFile("file", filename)
 		if err == nil {
-			_, err = io.Copy(w, f)
+			_, err = io.Copy(w, content)
 		}
 		if err == nil {
 			err = mw.Close()
@@ -172,15 +160,14 @@ func uploadToHub(baseURL, pkgPath string, cred hubCred) (json.RawMessage, error)
 		pw.CloseWithError(err)
 	}()
 
-	req, err := http.NewRequest(http.MethodPost, base+"/publish", pr)
+	req, err := http.NewRequest(http.MethodPost, url, pr)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Content-Type", mw.FormDataContentType())
 	cred.apply(req)
 
-	client := &http.Client{Timeout: publishUploadTimeout}
-	resp, err := client.Do(req)
+	resp, err := (&http.Client{Timeout: publishUploadTimeout}).Do(req)
 	if err != nil {
 		return nil, err
 	}
@@ -196,12 +183,11 @@ func uploadToHub(baseURL, pkgPath string, cred hubCred) (json.RawMessage, error)
 		Msg  string          `json:"msg"`
 	}
 	if err := json.Unmarshal(body, &env); err != nil {
-		// 非 JSON 响应：对端不是 Phase 1+ 的 cairn-hub（旧种子版/devserver）。
 		snippet := strings.TrimSpace(string(body))
 		if len(snippet) > 120 {
 			snippet = snippet[:120] + "…"
 		}
-		return nil, fmt.Errorf("服务端响应不是 JSON（对端可能仍是旧版二进制）；请重新构建 cairn-hub 后重启。原始响应: %s", snippet)
+		return nil, fmt.Errorf("服务端响应不是 JSON: %w；原始内容: %s", err, snippet)
 	}
 	if env.Code != 0 {
 		return nil, fmt.Errorf("%s", env.Msg)

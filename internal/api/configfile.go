@@ -21,16 +21,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
 	"github.com/jiwei-cairn/cairn-platform/internal/store"
-
-	"github.com/go-chi/chi/v5"
-	"gorm.io/gorm"
 )
 
 // maxConfigBytes 配置文件大小上限（读取与保存）。
@@ -118,32 +114,13 @@ type configFilePolicy struct {
 // parseConfigFile 解析 configFile blob（缺失字段给安全默认）。
 func parseConfigFile(raw []byte) configFilePolicy {
 	var p configFilePolicy
-	_ = jsonUnmarshalLenient(raw, &p)
+	jsonUnmarshalLenient(raw, &p)
 	return p
-}
-
-// loadServiceForConfig 按 id 取服务定义（统一 404/500 处理）。
-func (s *Server) loadServiceForConfig(w http.ResponseWriter, r *http.Request) (*store.Service, bool) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, "无效的 ID")
-		return nil, false
-	}
-	var def store.Service
-	if err := s.DB.First(&def, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(w, http.StatusNotFound, "服务不存在")
-		} else {
-			fail(w, http.StatusInternalServerError, err.Error())
-		}
-		return nil, false
-	}
-	return &def, true
 }
 
 // GetConfigfile GET /api/services/{id}/configfile：读取配置文件内容。
 func (s *Server) GetConfigfile(w http.ResponseWriter, r *http.Request) {
-	def, okDef := s.loadServiceForConfig(w, r)
+	_, def, okDef := s.loadService(w, r)
 	if !okDef {
 		return
 	}
@@ -190,7 +167,7 @@ type putConfigfileReq struct {
 
 // PutConfigfile PUT /api/services/{id}/configfile：保存（备份 + 原子写）。
 func (s *Server) PutConfigfile(w http.ResponseWriter, r *http.Request) {
-	def, okDef := s.loadServiceForConfig(w, r)
+	_, def, okDef := s.loadService(w, r)
 	if !okDef {
 		return
 	}
@@ -272,7 +249,7 @@ func (s *Server) PutConfigfile(w http.ResponseWriter, r *http.Request) {
 // 恢复不额外留档（lastgood 本身就是权威副本，恢复动作不产生新备份）。
 // 快照不存在（服务从未成功启动过）→ 409 说明情况。
 func (s *Server) RestoreConfigfile(w http.ResponseWriter, r *http.Request) {
-	def, okDef := s.loadServiceForConfig(w, r)
+	_, def, okDef := s.loadService(w, r)
 	if !okDef {
 		return
 	}
@@ -332,7 +309,7 @@ func (s *Server) RestoreConfigfile(w http.ResponseWriter, r *http.Request) {
 // 生效方式只有一种：重启服务（配置在进程启动时读取）。
 // 曾经设想的「执行一条命令热生效」没有实现也没有界面入口，已移除。
 func (s *Server) ApplyConfigfile(w http.ResponseWriter, r *http.Request) {
-	def, okDef := s.loadServiceForConfig(w, r)
+	_, def, okDef := s.loadService(w, r)
 	if !okDef {
 		return
 	}
@@ -358,7 +335,7 @@ type lastgoodView struct {
 // ConfigfileHistory GET /api/services/{id}/configfile/history：
 // 最后正常配置快照信息（P1-2 定案：单份 lastgood，取代 N 份 .bak 历史）。
 func (s *Server) ConfigfileHistory(w http.ResponseWriter, r *http.Request) {
-	def, okDef := s.loadServiceForConfig(w, r)
+	_, def, okDef := s.loadService(w, r)
 	if !okDef {
 		return
 	}

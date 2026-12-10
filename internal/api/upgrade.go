@@ -478,7 +478,7 @@ func (s *Server) UpgradeApply(w http.ResponseWriter, r *http.Request) {
 		Version string `json:"version"` // 非空时安装这一版（套件锁定）；空则取本机平台最新版
 		Channel string `json:"channel"` // market：公开市场，从 /v1/market 下载；空则走需认证的 /cairn
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+	if err := jsonDecodeBody(r, &req); err != nil || strings.TrimSpace(req.Name) == "" {
 		fail(w, http.StatusBadRequest, "请求体需要 {name}")
 		return
 	}

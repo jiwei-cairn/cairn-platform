@@ -17,8 +17,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"mime/multipart"
 	"net/http"
 	"strings"
 
@@ -179,50 +177,7 @@ func buildProductZip(m *pack.ProductManifest) (*bytes.Buffer, error) {
 	return buf, nil
 }
 
-// uploadSuiteToHub multipart 上传 .cairnproduct 到 hub /publish-product。
-// 返回 hub 响应的 data 字段（发布结果）。
+// uploadSuiteToHub 把 .cairnproduct 上传到 hub /publish-product，返回响应里的 data。
 func uploadSuiteToHub(base string, body []byte, name, version string, cred hubCred) (json.RawMessage, error) {
-	pr, pw := io.Pipe()
-	mw := multipart.NewWriter(pw)
-	go func() {
-		w, err := mw.CreateFormFile("file", fmt.Sprintf("%s-%s.cairnproduct", name, version))
-		if err == nil {
-			_, err = w.Write(body)
-		}
-		if err == nil {
-			err = mw.Close()
-		}
-		pw.CloseWithError(err)
-	}()
-
-	req, err := http.NewRequest(http.MethodPost, base+"/publish-product", pr)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", mw.FormDataContentType())
-	cred.apply(req)
-
-	client := &http.Client{Timeout: publishUploadTimeout}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, &hubHTTPError{code: resp.StatusCode, body: strings.TrimSpace(string(respBody))}
-	}
-	var env struct {
-		Code int             `json:"code"`
-		Data json.RawMessage `json:"data"`
-		Msg  string          `json:"msg"`
-	}
-	if err := json.Unmarshal(respBody, &env); err != nil {
-		return nil, fmt.Errorf("服务端响应解析失败: %w", err)
-	}
-	if env.Code != 0 {
-		return nil, fmt.Errorf("%s", env.Msg)
-	}
-	return env.Data, nil
+	return postFileToHub(base+"/publish-product", fmt.Sprintf("%s-%s.cairnproduct", name, version), bytes.NewReader(body), cred)
 }

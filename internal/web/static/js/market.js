@@ -278,11 +278,7 @@ async function doInstall() {
     installModal.hide();
     /* 复用升级任务的弹窗/横幅/轮询；mode=install 时管线走安装分支
      * （无停服阶段，swapping 阶段映射到「安装」）。 */
-    state.update.taskId = r.taskId;
-    state.update.taskActive = true;
-    openUpgradeModal();
-    startTaskPolling();
-    renderTaskBanner();
+    beginUpgradeTask(r.taskId);
     showToast('info', '已受理（安装 ' + (m.displayName || m.name) + ' ' + (m.version || '') + '），任务执行中');
   } catch (e) {
     showToast('danger', '安装受理失败：' + e.message);
@@ -391,7 +387,7 @@ function waitUpgradeTaskDone(taskId) {
         if (t.phase === 'success') { clearInterval(timer); resolve(true); }
         else if (t.phase === 'failed') { clearInterval(timer); resolve(false); }
       } catch (e) {
-        if (++errs >= 10) { clearInterval(timer); resolve(false); }
+        if (++errs >= TASK_POLL_MAX_ERRORS) { clearInterval(timer); resolve(false); }
       }
     }, 1000);
   });

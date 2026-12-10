@@ -15,23 +15,31 @@ import (
 	"time"
 )
 
-// jsonUnmarshalLenient 容错解码：空/nil/无效输入不报错（保持零值）。
-// 用于 JSON blob 列（历史数据可能有空值或旧格式）。
-func jsonUnmarshalLenient(raw []byte, v any) error {
+// jsonUnmarshalLenient 解码数据库里的策略 JSON 列：内容为空或无法解析时保持零值，
+// 由读取方回落到各自的默认值。它不报告错误，所以没有返回值。
+func jsonUnmarshalLenient(raw []byte, v any) {
 	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil
+		return
 	}
-	if err := json.Unmarshal(raw, v); err != nil {
-		return nil // 容错：旧格式/空值按零值处理
-	}
-	return nil
+	_ = json.Unmarshal(raw, v)
 }
 
-// jsonDecodeBody 解码请求体（带上限，防止超大 JSON 打满内存）。
+// maxBodyBytes 单个 JSON 请求体的大小上限（防止超大请求占满内存）。
+const maxBodyBytes = 1 << 20
+
+// jsonDecodeBody 读取并解码 JSON 请求体，超过上限或格式不对时返回错误。
+// 这是接口解析 JSON 请求体的唯一入口。
 func jsonDecodeBody(r *http.Request, v any) error {
 	defer r.Body.Close()
-	dec := json.NewDecoder(io.LimitReader(r.Body, maxConfigBytes+1024))
-	return dec.Decode(v)
+	dec := json.NewDecoder(io.LimitReader(r.Body, maxBodyBytes))
+	if err := dec.Decode(v); err != nil {
+		return err
+	}
+	// 解码成功后如果还有剩余内容，说明请求体超出了上限被截断，或后面跟了别的内容。
+	if dec.More() {
+		return fmt.Errorf("请求体过大或包含多余内容")
+	}
+	return nil
 }
 
 // runShellLimited 在指定工作目录执行命令并返回合并输出（限时）。

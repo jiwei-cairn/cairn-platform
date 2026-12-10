@@ -7,8 +7,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"strconv"
 	"time"
+
+	"github.com/go-chi/chi/v5"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/buildinfo"
 	"github.com/jiwei-cairn/cairn-platform/internal/config"
@@ -213,4 +217,24 @@ func (s *Server) GetVersion(w http.ResponseWriter, r *http.Request) {
 		UptimeSec: time.Since(s.StartedAt).Seconds(),
 		Runtime:   s.RuntimeName,
 	})
+}
+
+// loadService 解析路径里的服务 id 并取出服务定义；失败时已写好错误响应。
+// id 也一并返回：有些接口后面还要用服务 id（删除、启停）。
+func (s *Server) loadService(w http.ResponseWriter, r *http.Request) (id int, svc *store.Service, loaded bool) {
+	id, err := strconv.Atoi(chi.URLParam(r, "id"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "无效的 ID")
+		return 0, nil, false
+	}
+	var def store.Service
+	if err := s.DB.First(&def, "id = ?", id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			fail(w, http.StatusNotFound, "服务不存在")
+		} else {
+			fail(w, http.StatusInternalServerError, err.Error())
+		}
+		return 0, nil, false
+	}
+	return id, &def, true
 }

@@ -150,8 +150,8 @@ func configFileBlob(path string) datatypesJSON {
 	})
 }
 
-// maxServiceBytes 服务定义保存请求体上限。
-const maxServiceBytes = 1 << 20
+// maxServiceBytes 服务定义保存请求体上限（与统一的请求体上限相同）。
+const maxServiceBytes = maxBodyBytes
 
 // dedupInts 去掉重复值，保持首次出现的顺序。
 func dedupInts(in []int) []int {
@@ -296,9 +296,7 @@ func checkHTTPTarget(target string) error {
 // id==0 视为新建；更新保留 CreatedAt；dependsOn 引用与环检测返回 400。
 func (s *Server) SaveService(w http.ResponseWriter, r *http.Request) {
 	var p servicePayload
-	// 请求体上限：平台无登录认证，不设上限的话任何能连到端口的人都可用超大请求占内存。
-	r.Body = http.MaxBytesReader(w, r.Body, maxServiceBytes)
-	if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
+	if err := jsonDecodeBody(r, &p); err != nil {
 		fail(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
 		return
 	}
@@ -458,25 +456,15 @@ func (s *Server) SaveService(w http.ResponseWriter, r *http.Request) {
 // 顺序是「先停进程 → 再删记录 → 最后删安装目录」：进程没停掉就拒绝删除，
 // 否则会出现「记录已删、进程还在跑、安装目录在 Windows 上删不掉」的残留。
 func (s *Server) DeleteService(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, "无效的 ID")
+	id, def, loaded := s.loadService(w, r)
+	if !loaded {
 		return
 	}
-	var def store.Service
-	if err := s.DB.First(&def, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(w, http.StatusNotFound, "服务不存在")
-		} else {
-			fail(w, http.StatusInternalServerError, err.Error())
-		}
-		return
-	}
-	if err := s.stopBeforeDelete(id); err != nil {
+	if err := s.stopBeforeDelete(def.ID); err != nil {
 		fail(w, http.StatusConflict, err.Error())
 		return
 	}
-	if err := s.DB.Delete(&store.Service{}, "id = ?", id).Error; err != nil {
+	if err := s.DB.Delete(&store.Service{}, "id = ?", def.ID).Error; err != nil {
 		fail(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -509,7 +497,7 @@ func (s *Server) DeleteService(w http.ResponseWriter, r *http.Request) {
 	// 清理磁盘产物与关联读模型。只删 Service 行会留下安装目录。
 	s.purgeServiceArtifacts(id, def.Name)
 	logx.Module("api").Info("删除服务定义", "id", id, "name", def.Name)
-	ok(w, map[string]any{"id": id})
+	ok(w, map[string]any{"id": def.ID})
 }
 
 // stopBeforeDelete 删除前停掉进程并等待退出。只有确认进程已停止才返回 nil；
@@ -577,18 +565,8 @@ func (s *Server) purgeServiceArtifacts(id int, name string) {
 
 // serviceOp 是 start/stop/restart 三个手动操作的共用实现。
 func (s *Server) serviceOp(w http.ResponseWriter, r *http.Request, op string) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, "无效的 ID")
-		return
-	}
-	var def store.Service
-	if err := s.DB.First(&def, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(w, http.StatusNotFound, "服务不存在")
-		} else {
-			fail(w, http.StatusInternalServerError, err.Error())
-		}
+	id, def, loaded := s.loadService(w, r)
+	if !loaded {
 		return
 	}
 	if !def.Enabled {

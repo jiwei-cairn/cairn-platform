@@ -13,7 +13,6 @@ package api
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,7 +20,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,9 +31,6 @@ import (
 	"github.com/jiwei-cairn/cairn-platform/internal/pack"
 	"github.com/jiwei-cairn/cairn-platform/internal/runtime"
 	"github.com/jiwei-cairn/cairn-platform/internal/store"
-
-	"github.com/go-chi/chi/v5"
-	"gorm.io/gorm"
 )
 
 // installRoot 服务仓库根：services/{os}/{arch}，按本机平台展开。
@@ -320,7 +315,7 @@ func (s *Server) precheckArgPaths(m ServiceManifest, ov installOverrides) []inst
 // InstallService POST /api/services/install：预检 → 落盘 → 建定义与版本台账。
 func (s *Server) InstallService(w http.ResponseWriter, r *http.Request) {
 	var req installRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := jsonDecodeBody(r, &req); err != nil {
 		fail(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
 		return
 	}
@@ -557,18 +552,8 @@ func pathWithin(parent, child string) bool {
 // 内容就是安装时记录的清单快照。没有快照的服务不是经安装包装进来的，
 // 无法导出说明卡。用途：提交开放平台上架 / 备份 / 跨设备迁移。
 func (s *Server) ExportManifest(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(chi.URLParam(r, "id"))
-	if err != nil {
-		fail(w, http.StatusBadRequest, "无效的 ID")
-		return
-	}
-	var def store.Service
-	if err := s.DB.First(&def, "id = ?", id).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			fail(w, http.StatusNotFound, "服务不存在")
-		} else {
-			fail(w, http.StatusInternalServerError, err.Error())
-		}
+	_, def, loaded := s.loadService(w, r)
+	if !loaded {
 		return
 	}
 	var out json.RawMessage

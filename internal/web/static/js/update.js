@@ -12,6 +12,8 @@ function updateStartPolling() {
   if (state.update.taskActive && state.update.taskId) startTaskPolling();
 }
 function upgradeLocked() { return !!state.update.taskActive; }
+/* 任务状态查询连续失败这么多次后放弃（网络断了或平台在重启）。 */
+const TASK_POLL_MAX_ERRORS = 5;
 
 async function loadUpdateAll() {
   renderRecordsLoading();
@@ -95,11 +97,7 @@ async function startUpgrade(body) {
   if (upgradeLocked()) { showToast('warning', '已有升级任务进行中'); return; }
   try {
     const r = await apiPost('/upgrade/apply', body);
-    state.update.taskId = r.taskId;
-    state.update.taskActive = true;
-    openUpgradeModal();
-    startTaskPolling();
-    renderTaskBanner();
+    beginUpgradeTask(r.taskId);
     renderServiceCards();
     loadUpgradeRecords();
     renderUpgradeSourceBanner();
@@ -138,6 +136,16 @@ function adaptTask(t) {
 }
 
 /* ── 任务轮询（1s，主理人裁决的统一任务接口） ── */
+/* beginUpgradeTask 任务已受理：记下任务号、标记进行中，打开进度弹窗并开始轮询。
+   升级、本地上传、市场安装三条入口都走这里。 */
+function beginUpgradeTask(taskId) {
+  state.update.taskId = taskId;
+  state.update.taskActive = true;
+  openUpgradeModal();
+  startTaskPolling();
+  renderTaskBanner();
+}
+
 function startTaskPolling() {
   stopTaskPolling();
   upTaskTimer = startPolling(pollUpgradeTask, 1000);
@@ -154,9 +162,9 @@ async function pollUpgradeTask() {
     renderTaskBanner(t);
     if (!['running'].includes(t.status)) finalizeUpgrade(raw, t);
   } catch (e) {
-    /* 任务查询失败：静默重试，5 次后放弃 */
+    /* 任务查询失败：静默重试，连续多次后放弃 */
     state.update._taskErrors = (state.update._taskErrors || 0) + 1;
-    if (state.update._taskErrors >= 5) {
+    if (state.update._taskErrors >= TASK_POLL_MAX_ERRORS) {
       stopTaskPolling();
       state.update.taskActive = false; state.update.taskId = null;
       showToast('danger', '升级任务状态查询失败：' + e.message);
@@ -385,11 +393,7 @@ function startLocalUpgrade() {
     })
     .then(d => {
       closeUpgradeSource();
-      state.update.taskId = d.taskId;
-      state.update.taskActive = true;
-      openUpgradeModal();
-      startTaskPolling();
-      renderTaskBanner();
+      beginUpgradeTask(d.taskId);
       showToast('info', '已受理（' + (d.mode === 'upgrade' ? '升级' : '安装') + '），任务执行中');
     })
     .catch(e => showToast('danger', '上传失败：' + e.message))

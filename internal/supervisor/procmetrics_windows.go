@@ -12,7 +12,6 @@ package supervisor
 import (
 	goruntime "runtime"
 	"syscall"
-	"time"
 	"unsafe"
 )
 
@@ -102,31 +101,6 @@ func procCPUMem(pid int) (cpuTimeSec, memMB float64) {
 		memMB = float64(pmc.WorkingSetSize) / (1024 * 1024)
 	}
 	return cpuTimeSec, memMB
-}
-
-// procMetricsPct 差分计算 CPU 百分比（与 linux 实现同语义）。
-// lastCpuTime/lastAt 是上次采样值，返回 (cpuPct, cpuTimeSec, memMB)。
-//
-// 采集失败（进程刚退出/权限不足）时返回 cpuTimeSec=-1 且 cpuPct=0，调用方据此
-// 判定「无有效采样」并保留既有基线——若把基线写成 0，下一次成功采样会算出
-// 一个接近 100×numCPU 的假满负载尖峰。
-func procMetricsPct(pid int, lastCpuTime float64, lastAt time.Time) (cpuPct, cpuTimeSec, memMB float64) {
-	cpuTimeSec, memMB = procCPUMem(pid)
-	if cpuTimeSec < 0 {
-		return 0, -1, 0 // cpuPct=0（可展示）+ cpuTimeSec<0（无有效采样的哨兵）
-	}
-	if !lastAt.IsZero() {
-		if dt := time.Since(lastAt).Seconds(); dt > 0 {
-			cpuPct = 100 * (cpuTimeSec - lastCpuTime) / dt
-			if cpuPct < 0 {
-				cpuPct = 0
-			}
-			if cpuPct > 100*float64(numCPU) {
-				cpuPct = 100 * float64(numCPU) // 多核可超 100%
-			}
-		}
-	}
-	return cpuPct, cpuTimeSec, memMB
 }
 
 // numCPU 逻辑处理器数（多核 CPU 百分比上限 = 100 × numCPU，与 linux 同语义）。
