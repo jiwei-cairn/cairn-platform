@@ -175,3 +175,37 @@ func TestSaveSettingsRejectsOversizedBody(t *testing.T) {
 		t.Fatalf("超过上限的请求体应返回 400，得到 %d", w.Code)
 	}
 }
+
+// TestSaveSettingsPublicKeyWithoutPassword 没有设置过口令时，已导入的公钥可以替换和清除：
+// 没有口令可用于确认，不能再要求确认。
+func TestSaveSettingsPublicKeyWithoutPassword(t *testing.T) {
+	s := newTestServer(t)
+	saveSettingsOK(t, s, `{"ota":{"contentKeyId":"content-k1","contentPublicKey":"`+pubA+`"}}`)
+
+	// 替换：不需要确认口令。
+	saveSettingsOK(t, s, `{"ota":{"contentKeyId":"content-k1","contentPublicKey":"`+pubB+`"}}`)
+	if got := s.Settings.Get().OTA.ContentPublicKey; got != pubB {
+		t.Fatalf("无口令时应可直接替换公钥，得到 %q", got)
+	}
+	// 清除：不需要确认口令。
+	saveSettingsOK(t, s, `{"clearPublicKey":true}`)
+	app := s.Settings.Get()
+	if app.OTA.ContentPublicKey != "" || app.OTA.ContentKeyID != "" {
+		t.Fatalf("无口令时应可直接清除公钥，得到 keyId=%q", app.OTA.ContentKeyID)
+	}
+}
+
+// TestSaveSettingsPublicKeyStillNeedsPassword 设置了口令时，替换公钥仍须确认。
+func TestSaveSettingsPublicKeyStillNeedsPassword(t *testing.T) {
+	s := newTestServer(t)
+	saveSettingsOK(t, s, `{"ota":{"username":"hub-user","password":"S3cret-plain",
+		"contentKeyId":"content-k1","contentPublicKey":"`+pubA+`"}}`)
+
+	w := callSettings(t, s, http.MethodPut, `{"ota":{"contentKeyId":"content-k1","contentPublicKey":"`+pubB+`"}}`)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("有口令时未确认应返回 403，得到 %d", w.Code)
+	}
+	if got := s.Settings.Get().OTA.ContentPublicKey; got != pubA {
+		t.Fatalf("被拒绝的修改不应生效，得到 %q", got)
+	}
+}

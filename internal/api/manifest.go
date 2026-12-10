@@ -30,6 +30,7 @@ import (
 
 	"github.com/jiwei-cairn/cairn-platform/internal/config"
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
+	"github.com/jiwei-cairn/cairn-platform/internal/pack"
 	"github.com/jiwei-cairn/cairn-platform/internal/runtime"
 	"github.com/jiwei-cairn/cairn-platform/internal/store"
 
@@ -97,11 +98,6 @@ type installRequest struct {
 // manifestNameRE 服务名同时充当安装目录名，收紧为安全的路径片段。
 var manifestNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
-// manifestVersionRE 版本号同样充当安装目录名（services/{os}/{arch}/{name}/{version}），
-// 必须与 name 同级收紧：只校验非空会让 version="../../evil" 借 filepath.Join
-// 的目录回溯写到服务仓库外（实测可穿透 installRoot）。允许语义化版本与日期串。
-var manifestVersionRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$`)
-
 // installIssue 预检结果条目（前端展示为清单）。
 type installIssue struct {
 	Level string `json:"level"` // error | warn
@@ -145,9 +141,10 @@ func (s *Server) validateManifest(m *ServiceManifest, ov installOverrides) []ins
 	}
 	if m.Version == "" {
 		issues = append(issues, installIssue{"error", "version", "版本必填"})
-	} else if !manifestVersionRE.MatchString(m.Version) || strings.Contains(m.Version, "..") {
-		// 双重防护：白名单已排除 "/" 与 "\\"，Contains 兜住 ".." 语义。
-		issues = append(issues, installIssue{"error", "version", "版本号仅允许字母/数字/._+-，且不得含 ..（最长 64）"})
+	} else if !pack.IsSemVer(m.Version) {
+		// 与安装包同一条规则：升级检查和远程升级都按语义化版本比较，
+		// 版本写成「2026.1」这类格式能装上，但之后会永远提示有新版本。
+		issues = append(issues, installIssue{"error", "version", "版本号须为「主版本.次版本.修订号」形式，如 1.0.0"})
 	}
 	if m.ServiceType == "" {
 		issues = append(issues, installIssue{"error", "serviceType", "serviceType 必填（native | opensource）"})
@@ -162,6 +159,20 @@ func (s *Server) validateManifest(m *ServiceManifest, ov installOverrides) []ins
 	}
 	if err := acceptHealthCheck(m.HealthCheck); err != nil {
 		issues = append(issues, installIssue{"error", "healthCheck", err.Error()})
+	}
+	// 与保存服务定义、安装包安装同一条规则：不认的重启模式和超出范围的数值都拒绝。
+	if err := acceptRestartPolicy(m.RestartPolicy); err != nil {
+		issues = append(issues, installIssue{"error", "restartPolicy", err.Error()})
+	}
+	for _, section := range []struct {
+		name string
+		raw  json.RawMessage
+	}{
+		{"restartPolicy", m.RestartPolicy}, {"healthCheck", m.HealthCheck}, {"logPolicy", m.LogPolicy},
+	} {
+		if msg := checkPolicyNumbers(section.name, section.raw); msg != "" {
+			issues = append(issues, installIssue{"error", section.name, msg})
+		}
 	}
 	// 客户端回传的暂存路径必须落在服务端上传暂存目录内：否则可把
 	// data/cairn.db、系统任意文件复制进服务仓库（V1 无认证，危害放大）。
@@ -488,9 +499,23 @@ func (s *Server) InstallService(w http.ResponseWriter, r *http.Request) {
 	if len(m.LogPolicy) > 0 && string(m.LogPolicy) != "null" {
 		def.LogPolicy = datatypesJSON(m.LogPolicy)
 	}
-	// ── DB 落库：覆盖式布局下版本即 Service 行的字段（P4：无多版本台账）。
-	// manifest 快照随行留存（导出/排障用），失败回滚目录防重装被名称冲突挡住。
-	def.Manifest = datatypesJSON(manifestRaw)
+	// ── DB 落库：覆盖式布局下版本即 Service 行的字段（P4：无多版本台账）──
+	// 存档的清单与安装包装入的服务同一格式：逐文件登记路径、校验值和大小。
+	// 导出、发布、远程升级都依赖这份清单；只存表单里的说明卡的话，
+	// 经表单装进来的服务这几件事都做不了。
+	full, err := buildInstalledManifest(dir, &m, def.ExePath)
+	if err != nil {
+		s.rollbackInstallDir(dir)
+		fail(w, http.StatusInternalServerError, "生成安装清单失败: "+err.Error())
+		return
+	}
+	manifestBytes, err := json.Marshal(full)
+	if err != nil {
+		s.rollbackInstallDir(dir)
+		fail(w, http.StatusInternalServerError, "生成安装清单失败: "+err.Error())
+		return
+	}
+	def.Manifest = datatypesJSON(manifestBytes)
 	if err := s.DB.Save(&def).Error; err != nil {
 		s.rollbackInstallDir(dir)
 		fail(w, http.StatusInternalServerError, "保存服务定义失败: "+err.Error())
@@ -568,6 +593,95 @@ func (s *Server) ExportManifest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok(w, map[string]any{"manifest": &out, "version": def.Version, "origin": "installed"})
+}
+
+// buildInstalledManifest 按落盘后的服务目录生成与安装包同格式的清单。
+//
+// 逐文件登记路径、sha256 和大小；目录本身与 manifest.json 不计入。
+// 角色：主程序是 binary，config/ 下的是 config，其余（dependencies/ 等）是 dependency。
+// 表单里填写的启动参数、环境变量和各项运行策略原样带入。
+func buildInstalledManifest(dir string, m *ServiceManifest, exePath string) (*pack.Manifest, error) {
+	entry := ""
+	if exePath != "" {
+		if rel, err := filepath.Rel(dir, exePath); err == nil {
+			entry = filepath.ToSlash(rel)
+		}
+	}
+	var files []pack.FileEntry
+	err := filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("服务目录里有不支持的文件类型: %s", d.Name())
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == "manifest.json" {
+			return nil
+		}
+		sum, size, err := pack.HashFile(p)
+		if err != nil {
+			return err
+		}
+		role := pack.RoleDependency
+		switch {
+		case rel == entry:
+			role = pack.RoleBinary
+		case strings.HasPrefix(rel, "config/"):
+			role = pack.RoleConfig
+		}
+		mode := "0644"
+		if info, err := d.Info(); err == nil {
+			mode = fmt.Sprintf("%04o", info.Mode().Perm())
+		}
+		files = append(files, pack.FileEntry{Path: rel, Sha256: sum, SizeBytes: size, Mode: mode, Role: role})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if entry == "" {
+		return nil, fmt.Errorf("找不到主程序")
+	}
+	return &pack.Manifest{
+		Schema:         pack.SchemaVersion,
+		Name:           m.Name,
+		Version:        m.Version,
+		Os:             goruntime.GOOS,
+		Arch:           goruntime.GOARCH,
+		Entrypoint:     entry,
+		DisplayName:    m.DisplayName,
+		Author:         m.Author,
+		Description:    m.Description,
+		Tags:           m.Tags,
+		WebUrl:         m.WebUrl,
+		Args:           m.Args,
+		Env:            m.Env,
+		Deps:           m.Deps,
+		Ports:          m.Ports,
+		MinDiskMB:      m.MinDiskMB,
+		RestartPolicy:  m.RestartPolicy,
+		HealthCheck:    m.HealthCheck,
+		LogPolicy:      m.LogPolicy,
+		ConfigFile:     m.ConfigFile,
+		ServiceType:    m.ServiceType,
+		Files:          files,
+		TotalSizeBytes: totalSize(files),
+	}, nil
+}
+
+func totalSize(files []pack.FileEntry) (n int64) {
+	for _, f := range files {
+		n += f.SizeBytes
+	}
+	return n
 }
 
 // rollbackInstallDir 安装失败时清理本次创建的服务目录，

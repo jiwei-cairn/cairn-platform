@@ -503,6 +503,10 @@ func (w *worker) reconcile() {
 		timeout := time.Duration(w.pol.IntervalSec+w.pol.ReadyHoldSec+w.pol.TimeoutSec)*time.Second + startTimeoutPad
 		if now.Sub(w.startingAt) > timeout {
 			w.mu.Unlock()
+			// 先结束这次没验证通过的进程，再记失败。不结束的话进程会一直在后台
+			// 运行：退避到期重试时 fork 发现进程还在就直接返回，于是每次都在
+			// 验证同一个进程，永远不会换新的；熔断后界面显示失败，进程却还占着端口。
+			w.doStop("启动验证超时")
 			w.failAttempt("启动验证超时")
 			return
 		}
@@ -684,9 +688,19 @@ func (w *worker) markAdopted() {
 	w.mu.Lock()
 	w.st = StateRunning
 	w.startedAt = time.Now()
-	w.pid = 0 // pid 由 runtime 侧登记持有，snapshot 前补查
+	// 认领到的进程是活的：退出平台时必须等它停完。停止完成信号初始是「已关闭」
+	// （表示没有进程需要等），这里要像新启动一样重新打开，否则退出流程会把它
+	// 当成已停止而直接放行——被认领的服务拿不到宽限时间，停不掉也不会被强制结束。
+	w.stopDone = make(chan struct{})
+	w.pid = 0
+	var since time.Time
 	if st, err := w.rt.Status(unitKey(w.id)); err == nil {
 		w.pid = st.MainPID
+		since = st.Since
+	}
+	// 运行时长从进程真实启动时间算起，而不是从平台重启那一刻算。
+	if !since.IsZero() {
+		w.startedAt = since
 	}
 	w.row.State = string(w.st)
 	w.row.Pid = w.pid

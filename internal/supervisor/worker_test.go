@@ -305,3 +305,53 @@ func TestCloseKillsServicesThatFailToStop(t *testing.T) {
 		t.Fatalf("强制结束后不应残留运行中的进程，得到 %d 个", alive)
 	}
 }
+
+// TestStartTimeoutStopsProcess 启动验证超时后必须结束这次没验证通过的进程。
+// 不结束的话进程会一直在后台运行，每次重试都在验证同一个进程。
+func TestStartTimeoutStopsProcess(t *testing.T) {
+	rt := newFakeRuntime()
+	// 探针类型写错：每次探测都失败，必然启动验证超时。缩短时限（间隔1 + 稳定1 + 超时1 + 余量10 = 13 秒）。
+	e := newTestEngine(t, rt, store.Service{ID: 1,
+		RestartPolicy: []byte(`{"mode":"backoff","backoffBase":1,"backoffMax":1,"maxRetries":2}`),
+		HealthCheck:   []byte(`{"type":"bogus","intervalSec":1,"timeoutSec":1,"readyHoldSec":1}`)})
+
+	if !e.Start(1) {
+		t.Fatal("启动请求应被受理")
+	}
+	waitState(t, e, 1, StateStarting)
+
+	// 等到超时裁决（最多 20 秒），然后检查进程是否被结束。
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, stops := rt.counts(); stops > 0 {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if _, stops := rt.counts(); stops == 0 {
+		s, _ := e.Snapshot(1)
+		t.Fatalf("启动验证超时后应结束进程，停止次数仍为 0（当前状态 %s）", s.State)
+	}
+}
+
+// TestAdoptedServiceIsAwaitedOnShutdown 认领到的服务在退出平台时必须被等待：
+// 停止完成信号要在认领时重新打开，否则退出流程把它当成已停止而直接放行。
+func TestAdoptedServiceIsAwaitedOnShutdown(t *testing.T) {
+	rt := newFakeRuntime()
+	e := newTestEngine(t, rt, store.Service{ID: 1})
+	w := e.workerByID(1)
+
+	// 未启动时：信号是已关闭状态，表示没有进程需要等。
+	select {
+	case <-w.stopDoneCh():
+	default:
+		t.Fatal("未启动时停止完成信号应是已关闭状态")
+	}
+	w.markAdopted()
+	// 认领后：有进程在运行，信号必须是打开的，退出流程才会等它停完。
+	select {
+	case <-w.stopDoneCh():
+		t.Fatal("认领后停止完成信号不应是已关闭状态")
+	default:
+	}
+}

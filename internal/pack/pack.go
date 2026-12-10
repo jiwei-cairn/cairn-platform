@@ -200,7 +200,7 @@ func Build(opt BuildOptions, files []SourceFile, outPath string) (string, error)
 	var total int64
 	for _, f := range files {
 		pkgPath := strings.ReplaceAll(f.PkgPath, `\`, "/")
-		sum, size, err := hashFile(f.SrcPath)
+		sum, size, err := HashFile(f.SrcPath)
 		if err != nil {
 			return "", fmt.Errorf("读取 %s: %w", f.SrcPath, err)
 		}
@@ -281,7 +281,8 @@ func Build(opt BuildOptions, files []SourceFile, outPath string) (string, error)
 	if err := fw.Close(); err != nil {
 		return "", err
 	}
-	return Sha256File(outPath)
+	sum, _, err := HashFile(outPath)
+	return sum, err
 }
 
 // Package 已打开的服务包。
@@ -427,41 +428,37 @@ func (p *Package) ExtractTo(dest string, includeManifest bool) (int, error) {
 	return n, nil
 }
 
-// Sha256File 文件的小写十六进制 SHA-256。
-func Sha256File(path string) (string, error) {
-	sum, _, err := hashFile(path)
-	return sum, err
-}
-
-func hashFile(path string) (string, int64, error) {
+// HashFile 返回文件的小写十六进制 SHA-256 与字节数。
+func HashFile(path string) (sum string, size int64, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", 0, err
 	}
 	defer f.Close()
+	return hashReader(f)
+}
+
+// hashReader 返回从 r 读到的全部内容的 SHA-256 与字节数。
+func hashReader(r io.Reader) (string, int64, error) {
 	h := sha256.New()
-	n, err := io.Copy(h, f)
+	n, err := io.Copy(h, r)
 	if err != nil {
 		return "", 0, err
 	}
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
+// writeHashed 把 r 写入 outPath，同时返回写入内容的 SHA-256 与字节数。
 func writeHashed(outPath string, r io.Reader) (string, int64, error) {
 	f, err := os.OpenFile(outPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
 	if err != nil {
 		return "", 0, err
 	}
-	h := sha256.New()
-	n, err := io.Copy(f, io.TeeReader(r, h))
-	cerr := f.Close()
-	if err != nil {
-		return "", 0, err
+	sum, size, err := hashReader(io.TeeReader(r, f))
+	if cerr := f.Close(); err == nil {
+		err = cerr // 写成功但关闭失败（如磁盘满）也要向上报错
 	}
-	if cerr != nil {
-		return "", 0, cerr
-	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	return sum, size, err
 }
 
 func parseMode(s string) (os.FileMode, error) {
@@ -472,20 +469,15 @@ func parseMode(s string) (os.FileMode, error) {
 	return os.FileMode(v), nil
 }
 
+// hashZip 返回压缩包条目解压后内容的 SHA-256 与字节数。
 func hashZip(zf *zip.File) (string, int64, error) {
 	rc, err := zf.Open()
 	if err != nil {
 		return "", 0, err
 	}
 	defer rc.Close()
-	h := sha256.New()
-	n, err := io.Copy(h, rc)
-	if err != nil {
-		return "", 0, err
-	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	return hashReader(rc)
 }
-
 func safeRel(p string) bool {
 	p = strings.ReplaceAll(p, `\`, "/")
 	if p == "" || path.IsAbs(p) || strings.HasPrefix(p, "/") {

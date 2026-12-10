@@ -257,9 +257,10 @@ async function saveSettings() {
     return;
   }
   const btn = el('set-save');
-  /* 替换或清除已保存的内容公钥须输入当前口令确认（服务端校验）。 */
+  /* 替换或清除已保存的内容公钥须输入当前口令确认（服务端校验）。
+     没有设置过口令时不弹窗：公钥可以单独导入，此时没有口令可用于确认。 */
   const clearingKey = el('set-ota-pubkey') && el('set-ota-pubkey').dataset.clear === '1';
-  if ((s.ota.contentPublicKey || clearingKey) && hasStoredSecret('ota.contentPublicKey')) {
+  if ((s.ota.contentPublicKey || clearingKey) && hasStoredSecret('ota.contentPublicKey') && hasStoredSecret('ota.password')) {
     const title = clearingKey ? '清除内容公钥' : '修改内容公钥';
     const hint = clearingKey
       ? '清除内容公钥和钥匙编号。请输入当前 Hub 口令确认：'

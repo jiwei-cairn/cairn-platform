@@ -107,9 +107,10 @@ func (s *Server) SaveSettings(w http.ResponseWriter, r *http.Request) {
 		next.OTA.ContentKeyID = ""
 	}
 	// 替换或清除已保存的内容公钥须确认当前口令。确认用的是清除前的口令。
-	// 首次导入（原先没有公钥）不要求确认。
-	if prev.OTA.ContentPublicKey != "" && next.OTA.ContentPublicKey != prev.OTA.ContentPublicKey {
-		if body.CurrentPassword == "" || body.CurrentPassword != prev.OTA.Password {
+	// 首次导入（原先没有公钥）不要求确认；没有设置过口令时也不要求——
+	// 公钥可以单独导入，此时没有口令可用于确认，再要求确认就永远无法替换或清除。
+	if prev.OTA.ContentPublicKey != "" && next.OTA.ContentPublicKey != prev.OTA.ContentPublicKey && prev.OTA.Password != "" {
+		if body.CurrentPassword != prev.OTA.Password {
 			msg := "修改内容公钥需要输入当前口令确认"
 			if body.ClearPublicKey {
 				msg = "清除内容公钥需要输入当前口令确认"
