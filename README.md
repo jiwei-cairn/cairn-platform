@@ -1,5 +1,8 @@
 <div align="center">
 
+[![简体中文](https://img.shields.io/badge/简体中文-当前-2ea44f)](./README.md)
+[![English](https://img.shields.io/badge/English-switch-555555)](./README_EN.md)
+
 # 积微 Cairn
 
 **把边缘现场的一群微服务，收成一块可以带走的产品。**
