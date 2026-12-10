@@ -247,13 +247,17 @@ function markSetIssues(issues) {
   });
 }
 
+/* describeSetIssues 把问题列表拼成「字段名：原因；…」，逐条告诉用户是哪里不对。 */
+function describeSetIssues(issues) {
+  return issues.map(it => (SET_FIELD_LABEL[it.field] || it.field) + '：' + it.message).join('；');
+}
 async function saveSettings() {
   clearSetInvalid();
   const s = collectSettings();
   const issues = validateSettings(s);
   if (issues.length) {
     markSetIssues(issues);
-    showToast('danger', issues.length + ' 处字段无效');
+    showToast('danger', describeSetIssues(issues), { duration: 6000 });
     return;
   }
   const btn = el('set-save');
@@ -285,7 +289,7 @@ async function saveSettings() {
         message: it.message,
       })).filter(it => it.field);
       markSetIssues(mapped);
-      showToast('danger', '保存失败：' + mapped.length + ' 处字段无效');
+      showToast('danger', '保存失败：' + describeSetIssues(mapped), { duration: 6000 });
     } else showToast('danger', '保存失败：' + e.message);
   }
   btnIdle(btn);

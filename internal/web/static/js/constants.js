@@ -13,7 +13,7 @@ const SERVICE_STATE = {
   degraded:  { label: '降级',     led: 'led-warn',    badge: 'badge-r',     kind: 'warn' },
   backoff:   { label: '退避中',   led: 'led-warn',    badge: 'badge-r',     kind: 'warn' },
   failed:    { label: '异常',     led: 'led-err',     badge: 'badge-err',   kind: 'err' },
-  stopped:   { label: '已停止',   led: 'led-off',     badge: 'badge-muted', kind: 'err' },
+  stopped:   { label: '已停止',   led: 'led-off',     badge: 'badge-muted', kind: 'muted' },
   disabled:  { label: '已停用',   led: 'led-off',     badge: 'badge-muted', kind: 'muted' },
   unknown:   { label: '未知',     led: 'led-off',     badge: 'badge-muted', kind: 'err' },
 };
@@ -76,6 +76,7 @@ const state = {
     catalog: null,            // /api/market/catalog 发现目录
     catalogError: null,
     products: null,           // /api/market/products 官方产品套件
+    stale: false,             // 发布过套件后置真：下次进入市场重新拉取
     loading: false,
   },
 };

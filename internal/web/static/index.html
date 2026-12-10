@@ -649,6 +649,28 @@
               <div class="invalid-feedback">TCP 或 HTTP 必须填写探测目标</div>
             </div>
           </div>
+          <div class="row g-3 d-none" id="sm-healthTuning-wrap">
+            <div class="col-md-2">
+              <label class="form-label fw-semibold" for="sm-healthIntervalSec">探测间隔<span class="field-hint" tabindex="0" data-bs-toggle="tooltip" title="多久探测一次，单位秒。范围 1–3600。">?</span></label>
+              <input type="number" class="form-control" id="sm-healthIntervalSec" min="1" max="3600">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label fw-semibold" for="sm-healthTimeoutSec">超时<span class="field-hint" tabindex="0" data-bs-toggle="tooltip" title="单次探测等待多久算失败，单位秒。范围 1–300。">?</span></label>
+              <input type="number" class="form-control" id="sm-healthTimeoutSec" min="1" max="300">
+            </div>
+            <div class="col-md-2">
+              <label class="form-label fw-semibold" for="sm-healthReadyHoldSec">稳定时间<span class="field-hint" tabindex="0" data-bs-toggle="tooltip" title="启动后要连续保持就绪多久才算启动成功，单位秒。范围 0–3600。">?</span></label>
+              <input type="number" class="form-control" id="sm-healthReadyHoldSec" min="0" max="3600">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-semibold" for="sm-healthFailuresThreshold">降级阈值<span class="field-hint" tabindex="0" data-bs-toggle="tooltip" title="连续失败几次算服务降级。范围 1–100。">?</span></label>
+              <input type="number" class="form-control" id="sm-healthFailuresThreshold" min="1" max="100">
+            </div>
+            <div class="col-md-3">
+              <label class="form-label fw-semibold" for="sm-healthDegradedRestartSec">降级后重启<span class="field-hint" tabindex="0" data-bs-toggle="tooltip" title="降级状态持续多久后重启服务，单位秒。范围 1–86400。">?</span></label>
+              <input type="number" class="form-control" id="sm-healthDegradedRestartSec" min="1" max="86400">
+            </div>
+          </div>
 
           <div class="form-section-divider"><span><i class="bi bi-journal-text me-1"></i>采集日志轮转</span></div>
           <div class="row g-3">

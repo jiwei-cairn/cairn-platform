@@ -7,7 +7,8 @@ const MARKET_TAB_HINT = {
 
 /* ── 进入区块（switchSection 钩子） ── */
 async function marketEnter() {
-  if (!state.market.catalog && !state.market.catalogError) {
+  if (state.market.stale || (!state.market.catalog && !state.market.catalogError)) {
+    state.market.stale = false;
     await loadMarket();
   }
   renderMarketTabs();
@@ -318,6 +319,19 @@ function openSuiteInstall(suite) {
 
 /* installSuite 按套件锁定版本逐个提交安装并等待终态。 */
 async function installSuite(items) {
+  /* 与单服务安装一样占用「任务进行中」：安装期间其他升级入口会被后端拒绝，
+     先在这里锁住并说明原因，而不是让用户点了才看到「受理失败」。 */
+  state.update.taskActive = true;
+  renderTaskBanner();
+  try {
+    return await runSuiteInstall(items);
+  } finally {
+    state.update.taskActive = false;
+    renderTaskBanner();
+  }
+}
+
+async function runSuiteInstall(items) {
   const results = items.map(() => 'wait');
   let cursor = 0;
   let failed = null;

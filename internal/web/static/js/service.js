@@ -14,7 +14,8 @@ let smUploads = { main: null, extras: [], config: null };
 /* ── 表单字段映射（与表单 DOM 一致；精简后无 exePath/workDir/依赖/配置文件项） ── */
 const SM_TEXT = { name: 'sm-name', summary: 'sm-summary', webUrl: 'sm-webUrl', version: 'sm-version', argsText: 'sm-args', envText: 'sm-env', healthTarget: 'sm-healthTarget' };
 const SM_SELECT = { serviceType: 'sm-serviceType', restartMode: 'sm-restartMode', arch: 'sm-arch', healthType: 'sm-healthType' };
-const SM_NUM = { priority: 'sm-priority', periodicSec: 'sm-periodicSec', maxRetries: 'sm-maxRetries', windowSec: 'sm-windowSec', backoffBase: 'sm-backoffBase', backoffMax: 'sm-backoffMax', logMaxSizeMB: 'sm-logMaxSizeMB', logMaxBackups: 'sm-logMaxBackups' };
+const SM_NUM = { priority: 'sm-priority', periodicSec: 'sm-periodicSec', maxRetries: 'sm-maxRetries', windowSec: 'sm-windowSec', backoffBase: 'sm-backoffBase', backoffMax: 'sm-backoffMax', logMaxSizeMB: 'sm-logMaxSizeMB', logMaxBackups: 'sm-logMaxBackups',
+  healthIntervalSec: 'sm-healthIntervalSec', healthTimeoutSec: 'sm-healthTimeoutSec', healthReadyHoldSec: 'sm-healthReadyHoldSec', healthFailuresThreshold: 'sm-healthFailuresThreshold', healthDegradedRestartSec: 'sm-healthDegradedRestartSec' };
 
 function defaultServiceForm() {
   return {
@@ -24,6 +25,7 @@ function defaultServiceForm() {
     argsText: '', envText: '',
     restartMode: 'backoff', periodicSec: 3, maxRetries: 0, windowSec: 0, backoffBase: 2, backoffMax: 300,
     healthType: 'none', healthTarget: '',
+    healthIntervalSec: 10, healthTimeoutSec: 3, healthReadyHoldSec: 5, healthFailuresThreshold: 3, healthDegradedRestartSec: 30,
     logMaxSizeMB: 10, logMaxBackups: 3,
   };
 }
@@ -105,17 +107,29 @@ function validateSmForm(f) {
   const isNew = !f.id;
   if (isNew) {
     if (!f.version) issues.push({ field: 'sm-version', message: '初始版本必填' });
+    else if (!isSemVer(f.version.trim())) issues.push({ field: 'sm-version', message: '版本号须为「主版本.次版本.修订号」形式，如 1.0.0' });
     if (!smUploads.main) issues.push({ field: 'sm-file-main', message: '必须选择主程序文件' });
   }
   const numRule = (field, label, min, max) => {
     const v = f[field];
     if (v < min || v > max) issues.push({ field: SM_NUM[field], message: label + '需在 ' + min + '–' + max + ' 之间' });
   };
+  // 数值范围与后端 checkPolicyNumbers 是同一组规则，改动时两边一起改。
   if (f.restartMode === 'periodic') numRule('periodicSec', '固定周期', 3, 86400);
   numRule('backoffBase', '起始间隔', 1, 3600);
   numRule('backoffMax', '间隔上限', 1, 86400);
-  numRule('logMaxSizeMB', '日志单文件上限', 1, 512);
-  numRule('logMaxBackups', '日志保留份数', 1, 30);
+  numRule('maxRetries', '窗口内最大重试', 0, 100000);
+  numRule('windowSec', '熔断窗口', 0, 86400);
+  numRule('logMaxSizeMB', '日志单文件上限', 1, 4096);
+  numRule('logMaxBackups', '日志保留份数', 1, 100);
+  // 探测参数只在选了探测方式时才有意义。
+  if (f.healthType === 'tcp' || f.healthType === 'http') {
+    numRule('healthIntervalSec', '探测间隔', 1, 3600);
+    numRule('healthTimeoutSec', '探测超时', 1, 300);
+    numRule('healthReadyHoldSec', '稳定时间', 0, 3600);
+    numRule('healthFailuresThreshold', '降级阈值', 1, 100);
+    numRule('healthDegradedRestartSec', '降级后重启', 1, 86400);
+  }
   return issues;
 }
 
@@ -437,7 +451,10 @@ function httpTargetOk(raw) {
 function onSmHealthTypeChange() {
   const type = val('sm-healthType');
   const wrap = el('sm-healthTarget-wrap');
-  if (wrap) wrap.classList.toggle('d-none', type !== 'tcp' && type !== 'http');
+  const probing = type === 'tcp' || type === 'http';
+  if (wrap) wrap.classList.toggle('d-none', !probing);
+  const tuning = el('sm-healthTuning-wrap');
+  if (tuning) tuning.classList.toggle('d-none', !probing);
   const input = el('sm-healthTarget');
   if (input) input.placeholder = type === 'http' ? 'http://127.0.0.1:8080/health' : '127.0.0.1:4222';
 }

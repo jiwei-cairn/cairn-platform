@@ -310,9 +310,13 @@ function renderRecords() {
 }
 
 // promptLocalRollback 引导用户走本地包回退（不再有服务端一键回滚端点）。
+/* promptLocalRollback 「旧版重装」：打开该服务的升级弹窗并停在「本地包」页签。
+   平台不提供一键回滚，换回旧版本靠上传那一版的安装包。 */
 function promptLocalRollback(serviceId) {
-  const svc = svcById(serviceId);
-  showToast('info', '上传一份旧版本的 .cairnpkg。平台不会自动换回旧版。' + (svc ? '（' + svc.name + '）' : ''));
+  if (!svcById(serviceId)) return;
+  openUpgradeSource(serviceId);
+  const tab = document.querySelector('#upgrade-source-modal [data-bs-target="#us-local"]');
+  if (tab && window.bootstrap && bootstrap.Tab) bootstrap.Tab.getOrCreateInstance(tab).show();
 }
 
 /* ══════════════ 升级来源：OTA 或本地 .cairnpkg ══════════════ */

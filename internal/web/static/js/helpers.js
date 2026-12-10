@@ -228,3 +228,6 @@ function showToast(level, message, opts) {
   t.addEventListener('hidden.bs.toast', () => { clearTimeout(hideTimer); t.remove(); if (actionIdx >= 0) _toastActions[actionIdx] = null; });
   bsToast.show();
 }
+/* 语义化版本：MAJOR.MINOR.PATCH[-pre][+build]。与后端 pack.IsSemVer 是同一条正则。 */
+const SEMVER_RE = /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/;
+function isSemVer(s) { return SEMVER_RE.test(String(s || '').trim()); }

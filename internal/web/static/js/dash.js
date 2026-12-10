@@ -254,8 +254,8 @@ function dashFilterCounts() {
   }
   state.services.forEach(s => {
     const meta = SERVICE_STATE[rtState(s)] || SERVICE_STATE.unknown;
-    if (meta.kind === 'muted') c.err++; // 停用计异常，与后端 stateKind 口径一致
-    else if (c[meta.kind] !== undefined) c[meta.kind]++;
+    // 已停止、已停用不计入正常/告警/异常（与后端 stateKind 的 muted 一类一致）。
+    if (c[meta.kind] !== undefined) c[meta.kind]++;
     c.all++;
   });
   return c;
