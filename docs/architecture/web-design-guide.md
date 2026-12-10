@@ -3,9 +3,9 @@
 本文档从 `internal/web/static/` 现有实现中提炼，作为其他模块（新增页面、独立子模块、二次开发）统一遵循的设计参考，确保视觉与交互一致性。
 
 参考实现：
-- 页面结构：[index.html](file:///f:/Code/Gateway/internal/web/static/index.html)
-- 样式定义：[app.css](file:///f:/Code/Gateway/internal/web/static/css/app.css)
-- 常量与状态：[constants.js](file:///f:/Code/Gateway/internal/web/static/js/constants.js)
+- 页面结构：[index.html](../../internal/web/static/index.html)
+- 样式定义：[app.css](../../internal/web/static/css/app.css)
+- 常量与状态：[constants.js](../../internal/web/static/js/constants.js)
 
 ---
 
@@ -451,31 +451,11 @@ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Microsoft Y
 
 ---
 
-## 八、登录门面（Login Overlay）
+## 八、控制台入口与设置
 
-```html
-<div id="login-overlay" style="position:fixed;inset:0;background:var(--bg);z-index:2000;
-     display:flex;align-items:center;justify-content:center;">
-  <div style="background:#fff;border-radius:16px;box-shadow:var(--card-shadow);
-       padding:36px 40px;width:360px;">
-    <div class="text-center mb-4">
-      <div class="brand-icon" style="width:48px;height:48px;border-radius:12px;
-           background:var(--primary);color:#fff;display:inline-flex;
-           align-items:center;justify-content:center;font-size:24px;">
-        <i class="bi bi-hdd-network-fill"></i>
-      </div>
-      <h5 class="fw-bold mt-3 mb-0">IoT 网关配置</h5>
-      <div class="text-muted small">请登录以继续</div>
-    </div>
-    <!-- 用户名 / 密码 / 错误提示 / 登录按钮 -->
-  </div>
-</div>
-```
-
-- 全屏覆盖，背景使用 `var(--bg)`，`z-index:2000`
-- 卡片宽 **360px**，圆角 16px，使用 `var(--card-shadow)`
-- 品牌图标采用主色实心方块 + 白字图标
-- 错误提示 `text-danger small` + `d-none` 切换
+- 控制台打开即用。侧栏为总览、管理、市场、日志、设置；切页通过 `switchSection`，刷新时从 URL hash 恢复。
+- Hub 账户和内容公钥只出现在设置页。已保存的值用掩码提示，留空保留原值，点击「清除」后保存才会移除；保存前可撤销。
+- 共用 `loadingState`、`emptyState`、`errorState` 显示加载、空结果、失败。修改这类全局脚本时，要验证首次加载和切页；只测试 HTTP 接口不能覆盖脚本初始化失败。
 
 ---
 
@@ -492,7 +472,7 @@ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Microsoft Y
 - [ ] 提示性信息条使用 `.info-banner`（主色浅底）
 - [ ] 表格统一 `table table-hover align-middle` + `table-responsive` 包裹
 - [ ] 状态/读写标识使用 `.badge-r/.badge-w/.badge-rw` 等语义化浅底深字
-- [ ] 代码/日志预览使用 `.code-preview` / `.log-console` 深色面板
+- [ ] 配置编辑与日志输出使用 `.code-editor` / `.log-console` 深色面板
 - [ ] 图标全部使用 Bootstrap Icons，按钮前置图标加 `me-1`
 - [ ] 窄屏（≤880px）下隐藏侧栏文字，卡片内边距收窄
 - [ ] JS 状态收敛到 `state` 对象（见 `constants.js`），新增常量同样定义在此文件或同目录新文件

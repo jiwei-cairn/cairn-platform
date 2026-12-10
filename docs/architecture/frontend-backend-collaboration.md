@@ -1,14 +1,14 @@
 # 模块设计参考
 
-> 本文档面向 **新增模块的设计与开发**，从现有 `Gateway` 项目中提炼可复用的设计原则、协作契约与代码骨架。新增任何业务模块（如告警规则、用户管理、协议扩展等）时，应以此作为设计基线，避免重复决策与不一致实现。
+> 本文档从前身 `Gateway` 提炼协作模式。历史示例中的业务模块、路径和数据表不是 Cairn 已实现的功能。现行端点以 [平台路由](../../internal/web/router.go) 和 [当前架构](./backend-architecture.md#当前实现) 为准。
 
 ## 文档定位
 
 | 文档 | 关注点 |
 |------|--------|
 | **本文档** | 模块设计原则、协作契约、可直接套用的代码骨架 |
-| [web-design-guide.md](file:///f:/Code/Gateway/docs/web-design-guide.md) | 前端视觉与组件规范 |
-| [data-models.md](file:///f:/Code/Gateway/docs/data-models.md) | 现有数据字段详解 |
+| [web-design-guide.md](./web-design-guide.md) | 前端视觉与组件规范 |
+| [models.go](../../internal/store/models.go) | 当前 SQLite 模型 |
 
 ---
 
@@ -42,14 +42,14 @@
 
 | 关注点 | 参考文件 |
 |--------|----------|
-| 装配与优雅退出 | [main.go](file:///f:/Code/Gateway/main.go) |
-| 路由组装 | [internal/web/router.go](file:///f:/Code/Gateway/internal/web/router.go) |
-| REST 处理器模板 | [internal/api/](file:///f:/Code/Gateway/internal/api) |
-| 引擎 facade | [internal/api/api.go](file:///f:/Code/Gateway/internal/api/api.go) |
-| 存储模型 | [internal/store/models.go](file:///f:/Code/Gateway/internal/store/models.go) |
-| 引擎差量调谐 | [internal/engine/engine.go](file:///f:/Code/Gateway/internal/engine/engine.go) |
-| 日志 fanout | [internal/logx/logx.go](file:///f:/Code/Gateway/internal/logx/logx.go) |
-| 前端 API 客户端 | [internal/web/static/js/api.js](file:///f:/Code/Gateway/internal/web/static/js/api.js) |
+| 装配与优雅退出 | [main.go](../../main.go) |
+| 路由组装 | [internal/web/router.go](../../internal/web/router.go) |
+| REST 处理器 | [internal/api/](../../internal/api/) |
+| 引擎 facade | [internal/api/api.go](../../internal/api/api.go) |
+| 存储模型 | [internal/store/models.go](../../internal/store/models.go) |
+| 引擎差量调谐 | [internal/supervisor/engine.go](../../internal/supervisor/engine.go) |
+| 日志 fanout | [internal/logx/logx.go](../../internal/logx/logx.go) |
+| 前端 API 客户端 | [internal/web/static/js/api.js](../../internal/web/static/js/api.js) |
 
 ---
 
@@ -88,7 +88,7 @@ internal/
 
 ### 3.2 路由注册
 
-在 [internal/web/router.go](file:///f:/Code/Gateway/internal/web/router.go) 的 `r.Route("/api", ...)` 中追加：
+在 [internal/web/router.go](../../internal/web/router.go) 的 `r.Route("/api", ...)` 中追加：
 
 ```go
 r.Route("/api", func(r chi.Router) {
@@ -106,7 +106,7 @@ r.Route("/api", func(r chi.Router) {
 
 ### 3.3 响应封装契约
 
-统一使用 [api.go](file:///f:/Code/Gateway/internal/api/api.go) 中的 `ok` / `fail`：
+统一使用 [api.go](../../internal/api/api.go) 中的 `ok` / `fail`：
 
 ```go
 // 成功
@@ -151,7 +151,7 @@ type Alert struct {
 - **主键策略**：
   - UUID：业务可在前端生成的实体（如设备模型）
   - 自增 int：链路类实体，SQLite AUTOINCREMENT 分配
-  - **关键**：更新时先 `First` 查存在性再 `Save`，避免伪造主键插入脏数据（参考 [channel.go](file:///f:/Code/Gateway/internal/api/channel.go)）
+  - **关键**：更新时先 `First` 查存在性再 `Save`，避免未存在的主键变成插入（现行示例见 [services.go](../../internal/api/services.go)）
 - **时间字段**：`CreatedAt/UpdatedAt` 标 `json:"-"`，避免泄露与前端误改；更新前先读出原 `CreatedAt` 保留
 - **JSON Blob**：扩展性强的字段（如配置、规则、属性表）用 `datatypes.JSON`，字段扩展无需改表
 - **列表查询**：统一 `Order("id asc")` 或 `Order("xxx_index asc")`
@@ -188,7 +188,7 @@ func (s *Server) SaveAlert(w http.ResponseWriter, r *http.Request) {
 
 #### 冲突检测模板
 
-参考 [channel.go](file:///f:/Code/Gateway/internal/api/channel.go) 的 `channelResourceKey`：
+以下是前身 Gateway 的 `channelResourceKey` 示例：
 
 ```go
 // 检测同一资源不能被多个记录占用（如串口/IP+端口/唯一编号）
@@ -208,7 +208,7 @@ if key := resourceKey(a); key != "" {
 
 #### Facade 接口
 
-API 层只通过 `EngineFacade`（[api.go](file:///f:/Code/Gateway/internal/api/api.go)）调用引擎：
+下面是前身 Gateway 的 `EngineFacade` 模板；当前平台接口见 [api.go](../../internal/api/api.go)：
 
 ```go
 type EngineFacade interface {
@@ -243,7 +243,7 @@ func (s *Server) reloadEngine() {
 
 #### 差量调谐（指纹策略）
 
-参考 [engine.go](file:///f:/Code/Gateway/internal/engine/engine.go) 的 `planFingerprint`：
+以下是前身 Gateway 的 `planFingerprint` 示例；当前平台调谐见 [engine.go](../../internal/supervisor/engine.go)：
 
 | 期望态 | 当前态 | 动作 |
 |--------|--------|------|
@@ -294,7 +294,7 @@ log.Error("保存失败", "err", err)
 
 #### 三路 fanout
 
-参考 [logx.go](file:///f:/Code/Gateway/internal/logx/logx.go)：
+参考 [logx.go](../../internal/logx/logx.go)：
 - **终端**：文本格式，便于人读
 - **文件**：JSON 格式 + 大小/每日轮转（lumberjack）
 - **前端出口**：环形缓冲 + SSE 推送
@@ -308,11 +308,15 @@ log.Error("保存失败", "err", err)
 
 | 端点 | 模式 | 用途 |
 |------|------|------|
-| `GET /api/syslog` | JSON 快照 | 拉取最近 N 条 |
-| `GET /api/syslog/stream` | SSE | 实时推送 |
+| `GET /api/logs` | JSON 快照 | 读取近期程序输出，响应头 `X-Log-Cursor` 表示续接点 |
+| `GET /api/logs/stream` | SSE | 传相同的服务筛选条件及 `cursor`，从快照后接续 |
+| `GET /api/logs/export` | ZIP | 按服务和时间范围导出程序日志 |
+| `GET /api/events` | JSON，前端轮询 | 读取已持久化的监管事件，最近优先，默认最多 200 条、保留 30 天 |
 
-SSE 规范（参考 [sink.go](file:///f:/Code/Gateway/internal/logx/sink.go)）：
-- 先补发当前快照，再订阅增量
+服务筛选值为空表示全部，`platform` 表示仅平台，数字为服务 ID。事件页默认请求 `level=warn%2B`（警告及错误），选择全部级别可查看普通启停；关键字在已载入记录中筛选。监管事件不走 SSE，也不提供 ZIP 导出。
+
+SSE 约定（见 [logs.go](../../internal/api/logs.go)）：
+- 前端先取快照，再以游标接续；服务端先订阅、再读取环形缓冲，用序号避免快照间隙造成漏行
 - 25s 心跳维持连接
 - `X-Accel-Buffering: no` 禁用 nginx 缓冲
 - 订阅者消费不过来则丢条，**绝不阻塞日志主流程**
@@ -346,7 +350,7 @@ internal/web/static/
 
 ### 4.2 全局 state 聚合
 
-所有运行时数据统一放 [constants.js](file:///f:/Code/Gateway/internal/web/static/js/constants.js) 的 `state` 对象：
+页面共享状态放在 [constants.js](../../internal/web/static/js/constants.js) 的 `state` 对象。以下为设计模板：
 
 ```js
 const state = {
@@ -386,7 +390,7 @@ const state = {
 </button>
 ```
 
-`switchSection`（[helpers.js](file:///f:/Code/Gateway/internal/web/static/js/helpers.js)）按需追加初始化：
+`switchSection`（[helpers.js](../../internal/web/static/js/helpers.js)）按需追加初始化：
 
 ```js
 function switchSection(key) {
@@ -406,7 +410,7 @@ function switchSection(key) {
 
 ### 4.4 API 客户端使用规范
 
-统一走 [api.js](file:///f:/Code/Gateway/internal/web/static/js/api.js) 的 `apiGet / apiPost / apiDelete`：
+统一走 [api.js](../../internal/web/static/js/api.js) 的 `apiGet / apiPost / apiDelete`：
 
 ```js
 // 列表
@@ -427,7 +431,7 @@ await apiDelete('/alerts/' + id);
 
 ### 4.5 启动流程接入
 
-在 [main.js](file:///f:/Code/Gateway/internal/web/static/js/main.js) 的 `init()` 中按依赖顺序加载数据：
+当前启动代码见 [main.js](../../internal/web/static/js/main.js)；以下示例说明如何按依赖顺序加载数据：
 
 ```js
 function init() {
@@ -445,7 +449,7 @@ function init() {
 
 ### 4.6 视觉规范
 
-遵循 [web-design-guide.md](file:///f:/Code/Gateway/docs/web-design-guide.md)，核心要点：
+遵循 [web-design-guide.md](./web-design-guide.md)，核心要点：
 - 主题色用 `var(--primary)` 等 CSS 变量，**不硬编码** 颜色
 - 表单字段用 `fw-semibold` 标签 + 必填红星 + `invalid-feedback`
 - 列表页用 `.model-card` 形态
@@ -490,12 +494,12 @@ state.channels[i]     ──toPayload──►  { id, name, type, config, device
 **规范**：
 - 后端永远存储完整 JSON blob
 - 前端在提交/接收时做扁平化 ↔ 嵌套的转换
-- 转换函数集中放在 [api.js](file:///f:/Code/Gateway/internal/web/static/js/api.js)，命名 `xxxFromRow` / `xxxToPayload`
+- 转换函数集中放在 [api.js](../../internal/web/static/js/api.js)，命名 `xxxFromRow` / `xxxToPayload`
 - **后端不跟随表单字段变动**，扩展字段只在 blob 内部加
 
 ### 5.3 硬件配置协作
 
-[configs/hardware.yaml](file:///f:/Code/Gateway/configs/hardware.yaml) 的丝印 ↔ 节点映射：
+以下是前身 Gateway 的硬件丝印与节点映射示例，不属于当前 Cairn 配置：
 
 ```yaml
 Serial:
@@ -744,7 +748,7 @@ async function delete{Module}(id) {
 - [ ] 常量与状态追加到 `constants.js` 的 `state` 对象
 - [ ] API 调用统一走 `apiGet / apiPost / apiDelete`
 - [ ] 字段命名全 camelCase，DOM ID 用 `{前缀}-{字段名}`
-- [ ] 视觉风格遵循 [web-design-guide.md](file:///f:/Code/Gateway/docs/web-design-guide.md)
+- [ ] 视觉风格遵循 [web-design-guide.md](./web-design-guide.md)
 
 ### 7.3 数据契约
 

@@ -1,13 +1,25 @@
 # 架构设计：后端平台框架（积微 Cairn 微服务管理平台 V1）
 
-> 输入文档：[需求梳理 V1](需求梳理-积微 Cairn 微服务管理平台-V1.md)（第 5/6/7 节基线）、
-> [frontend-backend-collaboration.md](frontend-backend-collaboration.md)（五件套骨架与协作契约）、
-> [功能范围与需求决策](功能范围与需求决策-积微 Cairn 微服务管理平台.md)（架构红线）。
->
-> **本轮目标**：搭后端平台框架，支撑前端 UI 原型先行；本文给出包结构、契约冻结清单、
-> 状态机与 Runtime 抽象、mock 切换策略四个决策包，作为开发基线。
->
-> **范围**：平台自升级和 U 盘安装已取消，不再实现。下文仍出现的 usb、OTG、平台自升级、mock 运行时是当时的设计草稿，不是当前需求。一次部署失败时收回本次换上的文件，仍然保留。目录结构与依赖方向以 §1.2、§1.3 的现状为准。
+## 当前实现
+
+以 [main.go](../../main.go)、[路由表](../../internal/web/router.go) 和 [README](../../README.md) 为准。平台启动时先绑定监听端口，再初始化 fork/exec 监管；SQLite 持久化服务定义、运行信息、设置及事件。指标采样用进程内缓存。控制台内嵌于 Go 二进制，无登录页，默认使用回环地址。Hub 业务账户与本机控制台分离。项目不提供平台自身常驻封装、自升级、U 盘安装或内建总线。
+
+| 接口 | 当前用途 |
+|---|---|
+| `GET /healthz`、`GET /readyz` | 进程存活、数据库就绪 |
+| `GET/POST /api/services`、`POST /api/services/install` | 查询和保存服务定义、从上传产物安装 |
+| `GET /api/logs`、`GET /api/logs/stream`、`GET /api/logs/export` | 程序输出快照、按游标续接 SSE、ZIP 导出 |
+| `GET /api/events` | 监管事件，支持服务、级别筛选 |
+| `GET/PUT /api/settings` | 读取和保存设置；读取只返回口令及公钥是否已设置 |
+| `GET/PUT /api/services/{id}/configfile` | 读取、校验并保存配置；`POST` 子路径 `/apply` 重启，`/restore` 恢复唯一快照 |
+| `POST /api/upgrade/check`、`/api/upgrade/apply`、`/api/upgrade/local` | 检查远程清单、提交远程或本地部署任务 |
+| `GET /api/market/catalog`、`GET /api/market/products`、`POST /api/publish/suite` | 读取 Hub 市场域清单、发布成员版本固定的套件 |
+
+开机自启仅选启用监管且配置了自启的服务，按优先级升序，同优先级按 ID 排序；已认领的进程跳过。等待上一服务达到就绪、失败或等待上限后再处理下一项。就绪探针支持无额外探测、TCP、HTTP。部署所保留的是本次文件切换的失败恢复，不是历史版本自动回退。
+
+## V1 设计归档
+
+以下保留早期架构讨论。原型端点、数据模型、mock、TFTP、USB 和 systemd 托管等内容不作为当前 API、部署或功能承诺。
 
 ---
 
@@ -141,6 +153,10 @@ fetch(tftp / usb / manual) → pack 解析+ed25519 验签 → 预检(磁盘/最�
 ## 2. API 契约冻结清单与数据模型定稿
 
 ### 2.1 端点分级（"冻结"= 路径/方法/JSON 形状一经确定，变更只允许增量）
+
+> **本节是早期设计稿，不是当前接口清单。** 下面列出的端点有的从未实现，有的已被取消
+> （例如 `/api/usb/status`、`/api/upgrade/records/{id}/rollback`：平台没有一键回滚，
+> 换回旧版本靠上传那一版的安装包）。实际存在的接口以 `internal/web/router.go` 为准。
 
 统一 `{code, data}` 封装、资源名复数、camelCase（协作契约照旧）。分级：
 
