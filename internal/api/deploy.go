@@ -121,9 +121,12 @@ func (s *Server) runDeployPipeline(ctx context.Context, t *upgradeTask, pkgPath,
 	}
 	defer p.Close()
 	m := p.Manifest
-	// ── 内容签名验证：远程（OTA/市场）无签名拒绝；本地无签名放行；
-	// 带签名一律须命中设置中导入的内容公钥（trustlist.go）──
-	if err := verifyContentSignatureDB(s.DB, m, source != "local"); err != nil {
+	// ── 内容签名验证：远程（OTA / 市场）必须带签名并通过已导入公钥的核验；本地包不验签 ──
+	ring, err := contentKeyRing(s.Settings.Get().OTA)
+	if err != nil {
+		return err
+	}
+	if err := verifyContentSignature(m, source != "local", ring); err != nil {
 		return err
 	}
 
@@ -133,8 +136,10 @@ func (s *Server) runDeployPipeline(ctx context.Context, t *upgradeTask, pkgPath,
 		return err
 	}
 
-	var def store.Service
-	hasSvc := s.DB.First(&def, "name = ?", m.Name).Error == nil
+	def, hasSvc, err := s.findServiceByName(m.Name)
+	if err != nil {
+		return fmt.Errorf("查询已有服务失败: %w", err)
+	}
 	if hasSvc {
 		t.Mode = "upgrade"
 		t.FromVer = def.Version
@@ -177,7 +182,7 @@ func (s *Server) runDeployPipeline(ctx context.Context, t *upgradeTask, pkgPath,
 	if err := os.MkdirAll(svcDir, 0o755); err != nil {
 		return err
 	}
-	if _, err := p.ExtractTo(staging, false); err != nil {
+	if err := p.ExtractTo(staging); err != nil {
 		_ = os.RemoveAll(staging)
 		return fmt.Errorf("解包校验失败: %w", err)
 	}

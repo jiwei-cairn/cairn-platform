@@ -127,3 +127,104 @@ func TestOpenRejectsOversizedPackage(t *testing.T) {
 		t.Fatal("超过总大小上限应被拒绝")
 	}
 }
+
+// buildRawZip 按给定条目直接写一个 zip（可指定条目类型），用来构造不合规的包。
+func buildRawZip(t *testing.T, entries []struct {
+	name string
+	body []byte
+	mode os.FileMode
+}) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for _, e := range entries {
+		h := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
+		h.SetMode(e.mode)
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(e.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// TestOpenRejectsSymlinkEntries 包里的符号链接条目必须被拒绝，不能当成普通文件写出。
+func TestOpenRejectsSymlinkEntries(t *testing.T) {
+	body := []byte("x")
+	sum := sha256.Sum256(body)
+	manifest := fmt.Sprintf(`{"schema":1,"name":"demo","version":"1.0.0","os":"linux","arch":"amd64",`+
+		`"entrypoint":"bin/demo","files":[{"path":"bin/demo","sha256":"%s","sizeBytes":1,"role":"binary"},`+
+		`{"path":"bin/link","sha256":"%s","sizeBytes":1,"role":"dependency"}]}`,
+		hex.EncodeToString(sum[:]), hex.EncodeToString(sum[:]))
+	pkg := buildRawZip(t, []struct {
+		name string
+		body []byte
+		mode os.FileMode
+	}{
+		{"manifest.json", []byte(manifest), 0o644},
+		{"bin/demo", body, 0o755},
+		{"bin/link", []byte("demo"), os.ModeSymlink | 0o777},
+	})
+	if _, err := openBytes(t, pkg); err == nil {
+		t.Fatal("含符号链接条目的包应被拒绝")
+	}
+}
+
+// TestOpenRejectsBadFileMode 清单里的权限写错或带特殊权限位时必须报错。
+func TestOpenRejectsBadFileMode(t *testing.T) {
+	body := []byte("x")
+	sum := sha256.Sum256(body)
+	for name, mode := range map[string]string{
+		"权限不是八进制": "abc",
+		"带特殊权限位":  "4755",
+	} {
+		manifest := fmt.Sprintf(`{"schema":1,"name":"demo","version":"1.0.0","os":"linux","arch":"amd64",`+
+			`"entrypoint":"bin/demo","files":[{"path":"bin/demo","sha256":"%s","sizeBytes":1,"mode":"%s","role":"binary"}]}`,
+			hex.EncodeToString(sum[:]), mode)
+		pkg := buildRawZip(t, []struct {
+			name string
+			body []byte
+			mode os.FileMode
+		}{{"manifest.json", []byte(manifest), 0o644}, {"bin/demo", body, 0o755}})
+		if _, err := openBytes(t, pkg); err == nil {
+			t.Errorf("%s（mode=%s）：应被拒绝", name, mode)
+		}
+	}
+}
+
+// TestExtractToAppliesExecutableBit 正常的权限照常生效：主程序带执行位。
+func TestExtractToAppliesExecutableBit(t *testing.T) {
+	body := []byte("x")
+	sum := sha256.Sum256(body)
+	manifest := fmt.Sprintf(`{"schema":1,"name":"demo","version":"1.0.0","os":"linux","arch":"amd64",`+
+		`"entrypoint":"bin/demo","files":[{"path":"bin/demo","sha256":"%s","sizeBytes":1,"mode":"0755","role":"binary"}]}`,
+		hex.EncodeToString(sum[:]))
+	pkg := buildRawZip(t, []struct {
+		name string
+		body []byte
+		mode os.FileMode
+	}{{"manifest.json", []byte(manifest), 0o644}, {"bin/demo", body, 0o755}})
+	p, err := openBytes(t, pkg)
+	if err != nil {
+		t.Fatalf("合规的包应能打开: %v", err)
+	}
+	defer p.Close()
+	dest := t.TempDir()
+	if err := p.ExtractTo(dest); err != nil {
+		t.Fatalf("解包应成功: %v", err)
+	}
+	if st, err := os.Stat(filepath.Join(dest, "bin", "demo")); err != nil {
+		t.Fatal(err)
+	} else if os.PathSeparator == '/' && st.Mode().Perm()&0o100 == 0 {
+		t.Errorf("主程序应带执行位，实际 %04o", st.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(dest, "manifest.json")); !os.IsNotExist(err) {
+		t.Errorf("manifest.json 不应被解出: %v", err)
+	}
+}

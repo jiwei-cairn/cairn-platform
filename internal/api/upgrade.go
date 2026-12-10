@@ -28,6 +28,7 @@ import (
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
 	"github.com/jiwei-cairn/cairn-platform/internal/pack"
 	"github.com/jiwei-cairn/cairn-platform/internal/store"
+	"github.com/jiwei-cairn/cairn-platform/internal/trust"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -312,7 +313,7 @@ func (s *Server) UpgradeCheck(w http.ResponseWriter, r *http.Request) {
 			logx.Module("api").Warn("远程升级未填写 Hub 用户名和口令，回落内置清单")
 			out.Offline = true
 			out.Reason = "no_account"
-		} else if i, err := fetchServicesIndex(cfg.OTA.ServerURL, cfg.OTA.TimeoutSec, cred); err != nil {
+		} else if i, err := fetchServicesIndex(cfg.OTA, cred); err != nil {
 			logx.Module("api").Warn("OTA 清单拉取失败，回落内置清单", "err", err)
 			out.Offline = true
 			out.Reason = "unreachable"
@@ -367,19 +368,36 @@ func cleanOtaBase(raw string) string {
 }
 
 // fetchServicesIndex 拉根索引 → 服务清单（URL 相对解析，G3/G7）。
-func fetchServicesIndex(baseURL string, timeoutSec int, cred hubCred) (*pack.ServicesIndex, error) {
-	return fetchServicesIndexFrom(baseURL, timeoutSec, "/cairn", cred)
+func fetchServicesIndex(ota config.OTA, cred hubCred) (*pack.ServicesIndex, error) {
+	return fetchServicesIndexFrom(ota, "/cairn", cred)
 }
 
-func fetchServicesIndexFrom(baseURL string, timeoutSec int, prefix string, cred hubCred) (*pack.ServicesIndex, error) {
-	base := cleanOtaBase(baseURL)
+func fetchServicesIndexFrom(ota config.OTA, prefix string, cred hubCred) (*pack.ServicesIndex, error) {
+	data, err := fetchDomainIndex(ota, prefix, "services", cred)
+	if err != nil {
+		return nil, err
+	}
+	idx, err := pack.ParseServicesIndex(data)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifyIndex(idx, idx.Signature, ota, "服务清单"); err != nil {
+		return nil, err
+	}
+	return idx, nil
+}
+
+// fetchDomainIndex 拉取根索引，再拉取其中一个域（services / products）的清单，返回清单原文。
+func fetchDomainIndex(ota config.OTA, prefix, domain string, cred hubCred) ([]byte, error) {
+	base := cleanOtaBase(ota.ServerURL)
 	if base == "" {
-		return nil, fmt.Errorf("OTA 服务器未配置")
+		return nil, fmt.Errorf("远程服务器未配置")
 	}
-	if timeoutSec <= 0 {
-		timeoutSec = 30
+	timeout := ota.TimeoutSec
+	if timeout <= 0 {
+		timeout = defaultHubTimeoutSec
 	}
-	client := &http.Client{Timeout: time.Duration(timeoutSec) * time.Second}
+	client := &http.Client{Timeout: time.Duration(timeout) * time.Second}
 
 	rootData, rootURL, err := httpGetJSON(client, base+prefix+"/index.json", cred)
 	if err != nil {
@@ -389,11 +407,37 @@ func fetchServicesIndexFrom(baseURL string, timeoutSec int, prefix string, cred 
 	if err != nil {
 		return nil, err
 	}
-	svcData, _, err := httpGetJSON(client, resolveRel(rootURL, root.Domains.Services.Index), cred)
-	if err != nil {
-		return nil, fmt.Errorf("拉取服务清单失败: %w", err)
+	ref := root.Domains.Services.Index
+	name := "服务"
+	if domain == "products" {
+		ref = root.Domains.Products.Index
+		name = "产品"
 	}
-	return pack.ParseServicesIndex(svcData)
+	data, _, err := httpGetJSON(client, resolveRel(rootURL, ref), cred)
+	if err != nil {
+		return nil, fmt.Errorf("拉取%s清单失败: %w", name, err)
+	}
+	return data, nil
+}
+
+// defaultHubTimeoutSec 访问远程服务器的默认超时秒数。
+const defaultHubTimeoutSec = 30
+
+// verifyIndex 校验下载清单本身：字段逐条检查，再用设置里导入的公钥验签。
+// 只验安装包的话，被篡改的清单可以把平台引导去安装一个历史上合法签过名的旧版本，
+// 或把下载地址改到别处。
+func verifyIndex(v any, sig json.RawMessage, ota config.OTA, what string) error {
+	ring, err := contentKeyRing(ota)
+	if err != nil {
+		return err
+	}
+	if len(ring) == 0 {
+		return fmt.Errorf("%s需要验签，请先在设置中导入内容公钥", what)
+	}
+	if err := trust.VerifySigned(v, sig, ring); err != nil {
+		return fmt.Errorf("%s验签未通过（清单可能被篡改，或不是用已导入的公钥签的）: %w", what, err)
+	}
+	return nil
 }
 
 // httpGetJSON GET 并返回 body 与最终 URL。cred 配好时附带业务账户。
@@ -459,7 +503,7 @@ func (s *Server) UpgradeApply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	idx, err := fetchServicesIndexFrom(base, cfg.OTA.TimeoutSec, prefix, cred)
+	idx, err := fetchServicesIndexFrom(cfg.OTA, prefix, cred)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "拉取清单失败: "+err.Error())
 		return
@@ -477,8 +521,11 @@ func (s *Server) UpgradeApply(w http.ResponseWriter, r *http.Request) {
 
 	// 未指定版本时只允许升到更高版本。指定版本（套件锁定）时按该版本安装，
 	// 已是这一版则不再部署。
-	var def store.Service
-	hasSvc := s.DB.First(&def, "name = ?", req.Name).Error == nil
+	def, hasSvc, err := s.findServiceByName(req.Name)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "查询已有服务失败: "+err.Error())
+		return
+	}
 	if hasSvc && pack.MustCompareSemVer(entry.Version, def.Version) == 0 && want != "" {
 		ok(w, map[string]any{"skipped": true, "mode": "skip", "version": entry.Version})
 		return
@@ -837,8 +884,11 @@ func (s *Server) UpgradeLocal(w http.ResponseWriter, r *http.Request) {
 	name, version := p.Manifest.Name, p.Manifest.Version
 	_ = p.Close()
 
-	var def store.Service
-	hasSvc := s.DB.First(&def, "name = ?", name).Error == nil
+	def, hasSvc, err := s.findServiceByName(name)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, "查询已有服务失败: "+err.Error())
+		return
+	}
 	// 语义化比较：1.0.0 与 1.0.0+build.1 视为同版本（构建元数据不参与比较），
 	// 与 check/apply 的判定口径保持一致。
 	if hasSvc && pack.MustCompareSemVer(version, def.Version) == 0 {

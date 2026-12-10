@@ -214,3 +214,76 @@ func ParseRootIndex(raw []byte) (*RootIndex, error) {
 	}
 	return root, nil
 }
+
+// Validate 校验服务清单里每个条目的字段。任何一条不合规都返回错误并指明是哪一条。
+// 清单来自网络，字段不校验的话：版本号不规范会被当成 0.0.0，可能选错「最新版」；
+// 地址或校验值被改写也不会被发现。
+func (si *ServicesIndex) Validate() error {
+	seen := map[string]bool{}
+	for i := range si.Packages {
+		e := &si.Packages[i]
+		switch {
+		case !namePattern.MatchString(e.Name):
+			return fmt.Errorf("服务清单第 %d 条：名称 %q 不合法", i+1, e.Name)
+		case !IsSemVer(e.Version):
+			return fmt.Errorf("服务清单第 %d 条：%s 的版本号 %q 不是语义化版本", i+1, e.Name, e.Version)
+		case e.Os != "linux" && e.Os != "windows":
+			return fmt.Errorf("服务清单第 %d 条：%s 的目标系统 %q 不合法", i+1, e.Name, e.Os)
+		case !validArch(e.Arch):
+			return fmt.Errorf("服务清单第 %d 条：%s 的目标架构 %q 不合法", i+1, e.Name, e.Arch)
+		case e.URL == "":
+			return fmt.Errorf("服务清单第 %d 条：%s 缺少下载地址", i+1, e.Name)
+		case !isSha256(e.Sha256):
+			return fmt.Errorf("服务清单第 %d 条：%s 的校验值不合法", i+1, e.Name)
+		case e.SizeBytes < 0:
+			return fmt.Errorf("服务清单第 %d 条：%s 的大小不合法", i+1, e.Name)
+		}
+		key := e.Name + "|" + e.Version + "|" + e.Os + "|" + e.Arch
+		if seen[key] {
+			return fmt.Errorf("服务清单里 %s 有重复条目", key)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+// Validate 校验产品清单里每个条目的字段。
+func (pi *ProductsIndex) Validate() error {
+	seen := map[string]bool{}
+	for i := range pi.Products {
+		e := &pi.Products[i]
+		switch {
+		case !namePattern.MatchString(e.Name):
+			return fmt.Errorf("产品清单第 %d 条：名称 %q 不合法", i+1, e.Name)
+		case !IsSemVer(e.Version):
+			return fmt.Errorf("产品清单第 %d 条：%s 的版本号 %q 不是语义化版本", i+1, e.Name, e.Version)
+		case e.URL == "":
+			return fmt.Errorf("产品清单第 %d 条：%s 缺少下载地址", i+1, e.Name)
+		case !isSha256(e.Sha256):
+			return fmt.Errorf("产品清单第 %d 条：%s 的校验值不合法", i+1, e.Name)
+		}
+		key := e.Name + "|" + e.Version
+		if seen[key] {
+			return fmt.Errorf("产品清单里 %s 有重复条目", key)
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+func validArch(a string) bool { return a == "amd64" || a == "arm64" || a == "arm" }
+
+// isSha256 判断是否为 64 位小写十六进制。
+func isSha256(s string) bool {
+	if len(s) != sha256HexLen {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+const sha256HexLen = 64

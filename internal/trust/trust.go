@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/jiwei-cairn/cairn-platform/internal/pack"
@@ -41,23 +42,27 @@ func DecodePublicKey(s string) (ed25519.PublicKey, error) {
 	return pub, nil
 }
 
-// VerifyManifest 用信任列表验证服务包清单。至少一条签名命中即可。
-//
-// 待验签字节只有一种口径：从清单里剔除 signature 字段后，顶层键名按字母序
-// 序列化为紧凑 JSON。不再兼容已废弃的旧口径（signature 置 null、嵌套键名
-// 递归排序）：用旧口径签名的包须重新发布。
-func VerifyManifest(m *pack.Manifest, ring KeyRing) error {
-	if m == nil {
+// ErrNoSignature 表示对象上没有签名。调用方据此区分「没有签名」和「签名验证失败」。
+var ErrNoSignature = errors.New("缺少签名")
+
+// ErrSignatureInvalid 表示有签名但没有一条通过验证。
+var ErrSignatureInvalid = errors.New("签名验证失败")
+
+// VerifySigned 用信任列表验证一个带 signature 字段的对象。至少一条签名命中即可。
+// 安装包清单与下载清单共用这一套：两边都从自身取出 signature 字段，按同一种口径
+// 计算待验签字节后验证。
+func VerifySigned(v any, sig json.RawMessage, ring KeyRing) error {
+	if v == nil {
 		return fmt.Errorf("清单为空")
 	}
-	sigs, err := parseSignatures(m.Signature)
+	sigs, err := parseSignatures(sig)
 	if err != nil {
 		return err
 	}
 	if len(sigs) == 0 {
-		return fmt.Errorf("缺少签名")
+		return ErrNoSignature
 	}
-	msg, err := canonical(m)
+	msg, err := canonical(v)
 	if err != nil {
 		return err
 	}
@@ -74,7 +79,19 @@ func VerifyManifest(m *pack.Manifest, ring KeyRing) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("签名验证失败")
+	return ErrSignatureInvalid
+}
+
+// VerifyManifest 用信任列表验证服务包清单。
+//
+// 待验签字节只有一种口径：从清单里剔除 signature 字段后，顶层键名按字母序
+// 序列化为紧凑 JSON。不再兼容已废弃的旧口径（signature 置 null、嵌套键名
+// 递归排序）：用旧口径签名的包须重新发布。
+func VerifyManifest(m *pack.Manifest, ring KeyRing) error {
+	if m == nil {
+		return fmt.Errorf("清单为空")
+	}
+	return VerifySigned(m, m.Signature, ring)
 }
 
 // canonical 给出待验签字节：剔除 signature 后，顶层键名按字母序序列化。

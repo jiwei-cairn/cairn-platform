@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
+	"github.com/jiwei-cairn/cairn-platform/internal/config"
 	"github.com/jiwei-cairn/cairn-platform/internal/pack"
 
 	goruntime "runtime"
@@ -42,7 +42,7 @@ func (s *Server) MarketCatalog(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "尚未配置远程服务器（设置 → 远程升级 → 服务器地址）")
 		return
 	}
-	idx, err := fetchServicesIndexFrom(cfg.OTA.ServerURL, cfg.OTA.TimeoutSec, "/v1/market", hubCred{})
+	idx, err := fetchServicesIndexFrom(cfg.OTA, "/v1/market", hubCred{})
 	if err != nil {
 		fail(w, http.StatusBadGateway, "市场目录拉取失败: "+err.Error())
 		return
@@ -109,7 +109,7 @@ func (s *Server) MarketProducts(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusConflict, "尚未配置远程服务器（设置 → 远程升级 → 服务器地址）")
 		return
 	}
-	pi, err := fetchProductsIndexFrom(cfg.OTA.ServerURL, cfg.OTA.TimeoutSec, "/v1/market", hubCred{})
+	pi, err := fetchProductsIndexFrom(cfg.OTA, "/v1/market", hubCred{})
 	if err != nil {
 		fail(w, http.StatusBadGateway, "产品套件拉取失败: "+err.Error())
 		return
@@ -136,27 +136,20 @@ func (s *Server) MarketProducts(w http.ResponseWriter, r *http.Request) {
 }
 
 // fetchProductsIndexFrom 拉根索引 → 产品清单。prefix 为 /v1/market 或 /cairn。
-func fetchProductsIndexFrom(baseURL string, timeoutSec int, prefix string, cred hubCred) (*pack.ProductsIndex, error) {
-	base := cleanOtaBase(baseURL)
-	if base == "" {
-		return nil, fmt.Errorf("OTA 服务器未配置")
-	}
-	if timeoutSec <= 0 {
-		timeoutSec = 30
-	}
-	client := &http.Client{Timeout: time.Duration(timeoutSec) * time.Second}
-
-	rootData, rootURL, err := httpGetJSON(client, base+prefix+"/index.json", cred)
-	if err != nil {
-		return nil, fmt.Errorf("拉取根索引失败: %w", err)
-	}
-	root, err := pack.ParseRootIndex(rootData)
+func fetchProductsIndexFrom(ota config.OTA, prefix string, cred hubCred) (*pack.ProductsIndex, error) {
+	data, err := fetchDomainIndex(ota, prefix, "products", cred)
 	if err != nil {
 		return nil, err
 	}
-	prodData, _, err := httpGetJSON(client, resolveRel(rootURL, root.Domains.Products.Index), cred)
+	idx, err := pack.ParseProductsIndex(data)
 	if err != nil {
-		return nil, fmt.Errorf("拉取产品清单失败: %w", err)
+		return nil, err
 	}
-	return pack.ParseProductsIndex(prodData)
+	if err := idx.Validate(); err != nil {
+		return nil, fmt.Errorf("产品清单不合规: %w", err)
+	}
+	if err := verifyIndex(idx, idx.Signature, ota, "产品清单"); err != nil {
+		return nil, err
+	}
+	return idx, nil
 }

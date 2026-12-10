@@ -11,67 +11,41 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
+	"github.com/jiwei-cairn/cairn-platform/internal/config"
 	"github.com/jiwei-cairn/cairn-platform/internal/pack"
 	"github.com/jiwei-cairn/cairn-platform/internal/trust"
-
-	"gorm.io/gorm"
 )
 
-// contentKeyRing 从设置读取已导入的内容公钥，构成验签 KeyRing。
-// 未配置时返回空环（带签名的包会被拒绝并提示导入公钥）。
-// db 可以为 nil（测试形态：无配置）。
-func contentKeyRing(db *gorm.DB) (trust.KeyRing, error) {
-	if db == nil {
+// contentKeyRing 把设置里的内容公钥解析成验签用的信任列表。
+// 未导入时返回空列表：带签名的对象会被拒绝并提示导入公钥。
+func contentKeyRing(ota config.OTA) (trust.KeyRing, error) {
+	id := strings.TrimSpace(ota.ContentKeyID)
+	if id == "" || ota.ContentPublicKey == "" {
 		return trust.KeyRing{}, nil
 	}
-	var rec struct{ ConfigJSON []byte }
-	if err := db.Table("settings").Select("config_json").First(&rec).Error; err != nil {
-		return trust.KeyRing{}, nil
-	}
-	var cfg struct {
-		OTA struct {
-			ContentKeyID     string `json:"contentKeyId"`
-			ContentPublicKey string `json:"contentPublicKey"`
-		} `json:"ota"`
-	}
-	if err := jsonUnmarshalLenient(rec.ConfigJSON, &cfg); err != nil {
-		return trust.KeyRing{}, nil
-	}
-	id := strings.TrimSpace(cfg.OTA.ContentKeyID)
-	pubB64 := strings.TrimSpace(cfg.OTA.ContentPublicKey)
-	if id == "" || pubB64 == "" {
-		return trust.KeyRing{}, nil
-	}
-	pub, err := trust.DecodePublicKey(pubB64)
+	pub, err := trust.DecodePublicKey(strings.TrimSpace(ota.ContentPublicKey))
 	if err != nil {
 		return nil, fmt.Errorf("设置中的内容公钥无效: %w", err)
 	}
 	return trust.KeyRing{id: pub}, nil
 }
 
-// verifyContentSignatureDB 部署管线的内容验签入口。
-// remote=true（OTA / 市场）：必须带签名并命中已配置公钥。
-// remote=false（本地包）：不验签，直接放行。
-func verifyContentSignatureDB(db *gorm.DB, m *pack.Manifest, remote bool) error {
+func verifyContentSignature(m *pack.Manifest, remote bool, ring trust.KeyRing) error {
 	if !remote {
 		return nil
 	}
-	sigs, err := trust.ManifestSignatures(m)
-	if err != nil {
-		return fmt.Errorf("包签名结构无效: %w", err)
+	if len(ring) == 0 {
+		return errors.New("尚未导入内容公钥（设置 → 业务账户与内容公钥）：带签名的包需要公钥才能核验")
 	}
-	if len(sigs) == 0 {
-		return fmt.Errorf("远程包必须带内容签名：请改用 hub 发布的包（发布时自动签名），或走本地包安装")
-	}
-	ring, err := contentKeyRing(db)
-	if err != nil {
+	err := trust.VerifySigned(m, m.Signature, ring)
+	switch {
+	case errors.Is(err, trust.ErrNoSignature):
+		return errors.New("远程包必须带内容签名：请改用 hub 发布的包（发布时自动签名），或走本地包安装")
+	default:
 		return err
 	}
-	if len(ring) == 0 {
-		return fmt.Errorf("尚未导入内容公钥（设置 → 业务账户与内容公钥）：带签名的包需要公钥才能核验")
-	}
-	return trust.VerifyManifest(m, ring)
 }

@@ -128,6 +128,12 @@ func (m *Manifest) Validate() error {
 		default:
 			return fmt.Errorf("文件角色不合法: %s", f.Path)
 		}
+		// 权限在打开包时就检查：写错的话主程序会没有执行位，安装显示成功但服务起不来。
+		if f.Mode != "" {
+			if _, err := parseMode(f.Mode); err != nil {
+				return fmt.Errorf("文件权限不合法: %s（%s）: %w", f.Path, f.Mode, err)
+			}
+		}
 		if f.Path == m.Entrypoint {
 			if f.Role != RoleBinary {
 				return fmt.Errorf("entrypoint 的角色必须是 binary")
@@ -337,6 +343,11 @@ func Open(pkgPath string) (*Package, error) {
 		if !safeRel(name) {
 			return fail(fmt.Errorf("包内路径不合法: %s", name))
 		}
+		// 只接受普通文件：符号链接会被当成普通文件写出（内容是链接目标路径），
+		// 不检查类型就不会报错。在还没写出任何文件的时候拦下。
+		if !zf.Mode().IsRegular() {
+			return fail(fmt.Errorf("包内条目不是普通文件（不接受符号链接、目录等）: %s", name))
+		}
 		f, ok := listed[name]
 		if !ok {
 			return fail(fmt.Errorf("包内文件未在清单登记: %s", name))
@@ -366,66 +377,61 @@ func (p *Package) Close() error {
 	return p.z.Close()
 }
 
-// ExtractTo 把包内文件解到 dest。includeManifest 为 false 时不写出 manifest.json，
-// 部署流程只换清单登记过的文件。写出时再次核对 sha256 和大小。返回写出的文件数。
-func (p *Package) ExtractTo(dest string, includeManifest bool) (int, error) {
+// ExtractTo 把包里清单登记过的文件解到 dest，写出时再次核对 sha256 和大小。
+// manifest.json 不写出：服务目录里不留安装包的清单副本。
+func (p *Package) ExtractTo(dest string) error {
 	if p == nil || p.z == nil || p.Manifest == nil {
-		return 0, fmt.Errorf("包未打开")
+		return fmt.Errorf("包未打开")
 	}
 	if err := os.MkdirAll(dest, 0o755); err != nil {
-		return 0, err
+		return err
 	}
-	listed := map[string]FileEntry{}
+	listed := make(map[string]FileEntry, len(p.Manifest.Files))
 	for _, f := range p.Manifest.Files {
 		listed[f.Path] = f
 	}
-	n := 0
 	for _, zf := range p.z.File {
 		name := strings.ReplaceAll(zf.Name, `\`, "/")
-		if name == "" || strings.HasSuffix(name, "/") {
-			continue
-		}
-		if name == "manifest.json" && !includeManifest {
-			continue
+		entry, ok := listed[name]
+		if !ok {
+			continue // manifest.json 与目录条目不在清单里，跳过
 		}
 		if !safeRel(name) {
-			return n, fmt.Errorf("包内路径不合法: %s", name)
-		}
-		entry, ok := listed[name]
-		if name != "manifest.json" && !ok {
-			return n, fmt.Errorf("包内文件未在清单登记: %s", name)
+			return fmt.Errorf("包内路径不合法: %s", name)
 		}
 		outPath := filepath.Join(dest, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
-			return n, err
+			return err
 		}
 		rc, err := zf.Open()
 		if err != nil {
-			return n, err
+			return err
 		}
 		sum, size, err := writeHashed(outPath, rc)
 		rc.Close()
 		if err != nil {
-			return n, err
+			return err
 		}
-		if ok && (sum != entry.Sha256 || size != entry.SizeBytes) {
-			return n, fmt.Errorf("解包后内容与清单不符: %s", name)
+		if sum != entry.Sha256 || size != entry.SizeBytes {
+			return fmt.Errorf("解包后内容与清单不符: %s", name)
 		}
 		mode := os.FileMode(0o644)
-		if ok && entry.Mode != "" {
-			if parsed, perr := parseMode(entry.Mode); perr == nil {
-				mode = parsed
+		if entry.Mode != "" {
+			parsed, perr := parseMode(entry.Mode)
+			if perr != nil {
+				// 不能悄悄退回 0644：主程序会因此没有执行位，安装显示成功但服务起不来。
+				return fmt.Errorf("文件权限不合法: %s（%s）", name, entry.Mode)
 			}
+			mode = parsed
 		}
 		_ = os.Chmod(outPath, mode)
-		n++
 	}
 	for pathName := range listed {
 		if _, err := os.Stat(filepath.Join(dest, filepath.FromSlash(pathName))); err != nil {
-			return n, fmt.Errorf("清单文件未解出: %s", pathName)
+			return fmt.Errorf("清单文件未解出: %s", pathName)
 		}
 	}
-	return n, nil
+	return nil
 }
 
 // HashFile 返回文件的小写十六进制 SHA-256 与字节数。
@@ -461,10 +467,15 @@ func writeHashed(outPath string, r io.Reader) (string, int64, error) {
 	return sum, size, err
 }
 
+// parseMode 解析八进制权限串。只保留属主、组、其他的读写执行位：
+// 4755 这类带特殊权限位的值会让平台以 root 运行时解出带 setuid 的文件。
 func parseMode(s string) (os.FileMode, error) {
 	v, err := strconv.ParseUint(strings.TrimSpace(s), 8, 32)
 	if err != nil {
 		return 0, err
+	}
+	if v&^0o777 != 0 {
+		return 0, fmt.Errorf("只能包含读写执行位（0–777）")
 	}
 	return os.FileMode(v), nil
 }
