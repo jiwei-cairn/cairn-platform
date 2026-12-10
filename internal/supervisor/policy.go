@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/jiwei-cairn/cairn-platform/internal/config"
 	"github.com/jiwei-cairn/cairn-platform/internal/store"
 )
 
@@ -31,12 +32,16 @@ type Policy struct {
 	RecoverThreshold   int // degraded 恢复需连续成功次数（supervisord 经验，默认 2）
 }
 
-// ParsePolicy 解析 Service 定义；缺省字段回落默认值（与 api.defaultPolicyBlobs 同源）。
+// ParsePolicy 解析 Service 定义；缺省字段回落到 config 里定义的默认值。
 func ParsePolicy(def store.Service) Policy {
 	p := Policy{
-		RestartMode: "backoff", PeriodicSec: 3, MaxRetries: 0, WindowSec: 0, BackoffBase: 2, BackoffMax: 300,
-		HealthType: "none", IntervalSec: 10, TimeoutSec: 3, ReadyHoldSec: 5,
-		FailuresThreshold: 3, DegradedRestartSec: 30, RecoverThreshold: 2,
+		RestartMode: config.DefRestartMode, PeriodicSec: config.DefPeriodicSec,
+		MaxRetries: config.DefMaxRetries, WindowSec: config.DefWindowSec,
+		BackoffBase: config.DefBackoffBase, BackoffMax: config.DefBackoffMax,
+		HealthType: config.DefHealthType, IntervalSec: config.DefProbeIntervalSec,
+		TimeoutSec: config.DefProbeTimeoutSec, ReadyHoldSec: config.DefReadyHoldSec,
+		FailuresThreshold: config.DefFailuresThreshold, DegradedRestartSec: config.DefDegradedRestartSec,
+		RecoverThreshold: config.DefRecoverThreshold,
 	}
 	var rp struct {
 		Mode        string `json:"mode"`

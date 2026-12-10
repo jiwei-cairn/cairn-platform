@@ -290,3 +290,23 @@ func (app App) LogOptions() logx.Options {
 		BufferSize:  app.LogQuota.BufferLines,
 	}
 }
+
+// 服务运行策略的默认值。新建服务时写入的定义、运行引擎在字段缺失时的回落值、
+// 前端表单的初始值都以这里为准；之前三处各写一份，退避上限出现过 60 和 300 两个值。
+const (
+	DefRestartMode        = "backoff"
+	DefPeriodicSec        = 3
+	DefMaxRetries         = 0
+	DefWindowSec          = 0
+	DefBackoffBase        = 2
+	DefBackoffMax         = 300
+	DefHealthType         = "none"
+	DefProbeIntervalSec   = 10
+	DefProbeTimeoutSec    = 3
+	DefReadyHoldSec       = 5
+	DefFailuresThreshold  = 3
+	DefDegradedRestartSec = 30
+	DefRecoverThreshold   = 2
+	DefLogMaxSizeMB       = 10
+	DefLogMaxBackups      = 3
+)

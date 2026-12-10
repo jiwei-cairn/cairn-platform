@@ -19,12 +19,30 @@ type stubSupervisor struct {
 	state  string
 	stops  int
 	onStop func() // 停止后的状态变化（测试里用来模拟「停不掉」或「停掉」）
+	// states 按服务编号返回各自的状态；没登记的服务用 state。
+	states []idState
 }
 
-func (p *stubSupervisor) Start(int) bool           { return true }
-func (p *stubSupervisor) Restart(int) bool         { return true }
-func (p *stubSupervisor) States() map[int]RunState { return nil }
+type idState struct {
+	id    int
+	state string
+}
+
+func (p *stubSupervisor) Start(int) bool   { return true }
+func (p *stubSupervisor) Restart(int) bool { return true }
+func (p *stubSupervisor) States() map[int]RunState {
+	out := map[int]RunState{}
+	for _, s := range p.states {
+		out[s.id] = RunState{State: s.state}
+	}
+	return out
+}
 func (p *stubSupervisor) State(id int) (RunState, bool) {
+	for _, s := range p.states {
+		if s.id == id {
+			return RunState{State: s.state}, true
+		}
+	}
 	return RunState{State: p.state}, true
 }
 func (p *stubSupervisor) Stop(id int) bool {

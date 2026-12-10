@@ -45,7 +45,6 @@ type configFileView struct {
 	SizeBytes   int64  `json:"sizeBytes"`
 	ModifiedAt  int64  `json:"modifiedAt"` // 毫秒时间戳（保存时回传做冲突检测）
 	Editable    bool   `json:"editable"`   // 非文本内容为 false
-	ApplyMode   string `json:"applyMode"`  // restart | command
 	ValidateCmd string `json:"validateCmd"`
 }
 
@@ -115,17 +114,12 @@ func (s *Server) locateConfigFile(def *store.Service) (absPath, relPath, locatio
 type configFilePolicy struct {
 	Path        string `json:"path"`
 	ValidateCmd string `json:"validateCmd"`
-	ApplyMode   string `json:"applyMode"`
-	ApplyCmd    string `json:"applyCmd"`
 }
 
 // parseConfigFile 解析 configFile blob（缺失字段给安全默认）。
 func parseConfigFile(raw []byte) configFilePolicy {
 	var p configFilePolicy
 	_ = jsonUnmarshalLenient(raw, &p)
-	if p.ApplyMode == "" {
-		p.ApplyMode = "restart"
-	}
 	return p
 }
 
@@ -183,9 +177,9 @@ func (s *Server) GetConfigfile(w http.ResponseWriter, r *http.Request) {
 	ok(w, configFileView{
 		Path: rel, AbsPath: abs, Location: loc,
 		Content: string(raw), SizeBytes: st.Size(),
-		ModifiedAt: st.ModTime().UnixMilli(),
-		Editable:   isTextContent(raw),
-		ApplyMode:  pol.ApplyMode, ValidateCmd: pol.ValidateCmd,
+		ModifiedAt:  st.ModTime().UnixMilli(),
+		Editable:    isTextContent(raw),
+		ValidateCmd: pol.ValidateCmd,
 	})
 }
 
@@ -362,40 +356,25 @@ func (s *Server) ValidateConfigfile(w http.ResponseWriter, r *http.Request) {
 	ok(w, map[string]any{"ok": true, "output": out})
 }
 
-// ApplyConfigfile POST /api/services/{id}/configfile/apply：按 applyMode 生效。
+// ApplyConfigfile POST /api/services/{id}/configfile/apply：让已保存的配置生效。
 //
-// restart：重启服务（配置在进程启动时读取）。
-// command：执行 applyCmd（服务支持热重载时用）。
-// 两者都不配：返回提示，由调用方决定。
+// 生效方式只有一种：重启服务（配置在进程启动时读取）。
+// 曾经设想的「执行一条命令热生效」没有实现也没有界面入口，已移除。
 func (s *Server) ApplyConfigfile(w http.ResponseWriter, r *http.Request) {
 	def, okDef := s.loadServiceForConfig(w, r)
 	if !okDef {
 		return
 	}
-	pol := parseConfigFile(def.ConfigFile)
-	switch pol.ApplyMode {
-	case "restart":
-		if s.Supervisor == nil {
-			fail(w, http.StatusServiceUnavailable, "监管引擎未装配，无法重启")
-			return
-		}
-		if !s.Supervisor.Restart(def.ID) {
-			fail(w, http.StatusServiceUnavailable, "重启指令未被受理（引擎忙），请稍后重试")
-			return
-		}
-		s.logEvent("info", "restart", def.ID, def.Name, "配置生效：已发起重启")
-		ok(w, map[string]any{"mode": "restart", "queued": true})
-	case "command":
-		if strings.TrimSpace(pol.ApplyCmd) == "" {
-			fail(w, http.StatusConflict, "applyMode=command 但未配置 applyCmd")
-			return
-		}
-		fail(w, http.StatusNotImplemented,
-			"applyMode=command 尚未实现（需在服务工作目录执行任意命令，安全边界待评审）；"+
-				"当前请改用 applyMode=restart，或手工执行: "+pol.ApplyCmd)
-	default:
-		fail(w, http.StatusConflict, "未知的 applyMode: "+pol.ApplyMode)
+	if s.Supervisor == nil {
+		fail(w, http.StatusServiceUnavailable, "监管引擎未装配，无法重启")
+		return
 	}
+	if !s.Supervisor.Restart(def.ID) {
+		fail(w, http.StatusServiceUnavailable, "重启指令未被受理（引擎忙），请稍后重试")
+		return
+	}
+	s.logEvent("info", "restart", def.ID, def.Name, "配置生效：已发起重启")
+	ok(w, map[string]any{"mode": "restart", "queued": true})
 }
 
 // lastgoodView 一份快照的展示信息（前端「最后正常配置」区展示唯一一份）。
@@ -464,6 +443,11 @@ func (s *Server) SnapshotLastgood(serviceID int, name string) {
 		logx.Module("api").Warn("快照钩子：配置文件定位失败", "svc", name, "err", err)
 		return
 	}
+	// 读取与写入快照都在配置文件自己的锁内进行，与「保存」串行：
+	// 否则保存正在进行时读到的可能是刚写入、还没验证通过的内容。
+	dst := lastgoodPath(abs)
+	unlock := lockConfigFile(abs)
+	defer unlock()
 	raw, err := os.ReadFile(abs)
 	if err != nil {
 		logx.Module("api").Warn("lastgood 快照读取失败", "svc", name, "err", err)
@@ -473,10 +457,7 @@ func (s *Server) SnapshotLastgood(serviceID int, name string) {
 	if err != nil {
 		return
 	}
-	dst := lastgoodPath(abs)
-	unlock := lockConfigFile(dst)
 	err = writeFileAtomicPath(dst, raw, st.Mode().Perm())
-	unlock()
 	if err != nil {
 		logx.Module("api").Warn("lastgood 快照写入失败", "svc", name, "err", err)
 		return

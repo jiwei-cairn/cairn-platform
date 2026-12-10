@@ -74,10 +74,12 @@ func (s *Server) SuitePublish(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 解析已装服务引用（从 DB 读当前版本）──
+	// 同一个服务只引用一次：重复勾选不应生成两条相同引用。
 	refs := make([]pack.ProductServiceRef, 0, len(req.Services))
+	seen := make(map[string]bool, len(req.Services))
 	for _, name := range req.Services {
 		name = strings.TrimSpace(name)
-		if name == "" {
+		if name == "" || seen[name] {
 			continue
 		}
 		var def store.Service
@@ -86,9 +88,10 @@ func (s *Server) SuitePublish(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if strings.TrimSpace(def.Version) == "" {
-			fail(w, http.StatusConflict, fmt.Sprintf("服务 %q 没有版本记录（旧数据安装），无法引用", name))
+			fail(w, http.StatusConflict, fmt.Sprintf("服务 %q 没有版本记录，无法引用", name))
 			return
 		}
+		seen[name] = true
 		refs = append(refs, pack.ProductServiceRef{Name: def.Name, Version: def.Version})
 	}
 	if len(refs) < 2 {
@@ -97,7 +100,7 @@ func (s *Server) SuitePublish(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// ── 引用完整性预检：hub 的服务域必须已含所有引用版本 ──
-	idx, err := fetchServicesIndex(cfg.OTA.ServerURL, cfg.OTA.TimeoutSec, cred)
+	idx, err := fetchServicesIndex(cfg.OTA, cred)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "拉取服务端清单失败: "+err.Error())
 		return

@@ -169,8 +169,7 @@
   "configFile": {
     "path": "config/app.conf",
     "validateCmd": "",
-    "applyMode": "restart",   // restart | command
-    "applyCmd": ""
+    "applyMode": "restart",   // 目前只有 restart（保存后重启生效）
   },
 
   // ═══════════ 兼容性（可选）═══════════

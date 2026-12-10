@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/jiwei-cairn/cairn-platform/internal/config"
 	"github.com/jiwei-cairn/cairn-platform/internal/logx"
 	"github.com/jiwei-cairn/cairn-platform/internal/store"
 	"github.com/jiwei-cairn/cairn-platform/internal/svclog"
@@ -146,16 +147,19 @@ func mustJSON(v any) datatypesJSON {
 
 // defaultPolicyBlobs 新建时缺省的策略对象（与前端 collectServiceForm 默认一致）。
 func defaultPolicyBlobs() (restart, health, cfg, logp datatypesJSON) {
-	return mustJSON(map[string]any{"mode": "backoff", "maxRetries": 0, "windowSec": 0, "backoffBase": 2, "backoffMax": 60}),
-		mustJSON(map[string]any{"type": "none", "target": "", "intervalSec": 10, "timeoutSec": 3, "readyHoldSec": 5, "failuresThreshold": 3, "degradedRestartSec": 30}),
+	return mustJSON(map[string]any{"mode": config.DefRestartMode, "maxRetries": config.DefMaxRetries, "windowSec": config.DefWindowSec,
+			"backoffBase": config.DefBackoffBase, "backoffMax": config.DefBackoffMax}),
+		mustJSON(map[string]any{"type": config.DefHealthType, "target": "", "intervalSec": config.DefProbeIntervalSec,
+			"timeoutSec": config.DefProbeTimeoutSec, "readyHoldSec": config.DefReadyHoldSec,
+			"failuresThreshold": config.DefFailuresThreshold, "degradedRestartSec": config.DefDegradedRestartSec}),
 		configFileBlob(""),
-		mustJSON(map[string]any{"maxSizeMB": 10, "maxBackups": 3})
+		mustJSON(map[string]any{"maxSizeMB": config.DefLogMaxSizeMB, "maxBackups": config.DefLogMaxBackups})
 }
 
 // configFileBlob 配置策略的统一形状。path 是相对服务根的包内路径，可为空。
 func configFileBlob(path string) datatypesJSON {
 	return mustJSON(map[string]any{
-		"path": path, "validateCmd": "", "applyMode": "restart", "applyCmd": "",
+		"path": path, "validateCmd": "",
 	})
 }
 
@@ -812,4 +816,14 @@ func firstNonEmpty(vals ...string) string {
 		}
 	}
 	return ""
+}
+
+// findServiceByName 按名称查服务。found 为 false 只表示「确实没有这个服务」；
+// 数据库本身出错时返回错误，调用方不能把它当成「没有」而继续走安装流程。
+func (s *Server) findServiceByName(name string) (def store.Service, found bool, err error) {
+	err = s.DB.First(&def, "name = ?", name).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return def, false, nil
+	}
+	return def, err == nil, err
 }

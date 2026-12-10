@@ -58,14 +58,17 @@ type dashboardView struct {
 }
 
 // stateKind 与前端 constants.js SERVICE_STATE.kind 对齐：
-// ok=正常 warn=告警 err=异常。disabled 走 default，与前端 muted 分类分开计数。
+// ok=正常 warn=告警 err=异常 muted=不计入这三类（已停止、已停用）。
+// 手动停掉的服务不是出了问题，不算异常；已停用的另计入 Overview.Disabled。
 func stateKind(state string) string {
 	switch state {
 	case "running", "starting", "waiting", "stopping":
 		return "ok"
 	case "degraded", "backoff":
 		return "warn"
-	default: // failed / stopped / unknown / disabled
+	case "stopped", "disabled":
+		return "muted"
+	default: // failed / unknown
 		return "err"
 	}
 }
@@ -86,8 +89,6 @@ func abnormalReason(rt RunState) string {
 		return fmt.Sprintf("健康检查连续失败（第 %d 次），退避等待后自动重试", n)
 	case "degraded":
 		return "L2 探针连续失败 ≥ 阈值，进程存活但服务降级"
-	case "stopped":
-		return "已启用但处于停止状态"
 	}
 	return ""
 }
@@ -119,7 +120,7 @@ func (s *Server) GetDashboard(w http.ResponseWriter, r *http.Request) {
 			view.Overview.Ok++
 		case "warn":
 			view.Overview.Warn++
-		default:
+		case "err":
 			view.Overview.Err++
 		}
 		if reason := abnormalReason(row.Runtime); reason != "" {
