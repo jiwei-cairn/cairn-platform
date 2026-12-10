@@ -57,7 +57,7 @@ const state = {
     serviceFilter: '', keyword: '', levelFilter: '', connected: false, pendingService: '',
     source: 'output', pendingSource: '', outputLevel: '', eventLevel: 'warn+',
     events: [], eventsError: null, eventsLoaded: false,
-    reconnectAttempts: 0, truncated: false, needRebuild: false, cursor: '',
+    reconnectAttempts: 0, needRebuild: false, cursor: '',
   },
   /* 升级 */
   update: {
@@ -68,7 +68,7 @@ const state = {
     checking: false,
   },
   /* 设置 */
-  settings: null, settingsLoading: false, settingsError: null,
+  settings: null, settingsError: null,
   /* 市场 */
   market: {
     tab: 'discover',          // discover | product

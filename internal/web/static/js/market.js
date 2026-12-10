@@ -15,7 +15,6 @@ async function marketEnter() {
   renderMarketTagChips();
   renderMarketGrid();
 }
-function marketLeave() { /* 无轮询，无需清理 */ }
 
 /* 右上角刷新：重新拉取 hub 目录与产品，并更新本机安装状态。 */
 async function refreshMarket(btnEl) {

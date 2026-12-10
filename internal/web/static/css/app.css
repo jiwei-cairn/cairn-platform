@@ -9,7 +9,6 @@
   /* 品牌与语义色 */
   --primary: #4f46e5;
   --primary-light: #eef2ff;
-  --primary-hover: #4338ca;
   --primary-border: #c7d2fe;
   --success: #059669;
   --warning: #d97706;
@@ -145,7 +144,6 @@ body { margin: 0; background: var(--bg); min-height: 100vh; font-family: -apple-
 .badge-plain { background: var(--badge-plain-bg); color: var(--badge-plain-fg); font-weight: 600; }
 .badge { border-radius: 20px; padding: 3px 9px; font-size: 11.5px; display: inline-block; }
 /* ── Code / Log panels ── */
-.code-preview { background: var(--code-bg); color: var(--code-fg); border-radius: 10px; padding: 20px 22px; font-family: 'Consolas', 'Monaco', 'Courier New', monospace; font-size: 12.5px; line-height: 1.7; max-height: 440px; overflow: auto; white-space: pre; tab-size: 2; margin: 0; }
 .log-console { background: var(--code-bg); color: var(--code-fg); border-radius: 12px; padding: 16px 18px; font-family: 'Consolas','Monaco','Courier New',monospace; font-size: 12.5px; line-height: 1.7; height: 440px; overflow: auto; white-space: pre; margin: 0; }
 .log-ts { color: var(--code-dim); margin-right: 8px; }
 .log-sep { color: var(--code-dim); }

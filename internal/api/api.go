@@ -163,7 +163,7 @@ func fail(w http.ResponseWriter, c int, m string) {
 	writeJSON(w, c, map[string]any{"code": c, "msg": m})
 }
 
-// failIssues 400 + issues[]：字段级校验错误（issues[].field 用 tftp.server
+// failIssues 400 + issues[]：字段级校验错误（issues[].field 用 ota.server
 // 式路径，前端据此高亮表单输入框）。
 func failIssues(w http.ResponseWriter, summary string, issues []config.Issue) {
 	writeJSON(w, http.StatusBadRequest, map[string]any{

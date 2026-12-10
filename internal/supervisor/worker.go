@@ -82,13 +82,12 @@ type worker struct {
 	lastProbeAt   time.Time
 	degradedSince time.Time
 
-	windowStart    time.Time
-	windowFails    int
-	lastStartAt    time.Time
-	nextRetryAt    time.Time
-	startingAt     time.Time
-	pendingRestart bool
-	depAlarmAt     time.Time
+	windowStart time.Time
+	windowFails int
+	lastStartAt time.Time
+	nextRetryAt time.Time
+	startingAt  time.Time
+	depAlarmAt  time.Time
 
 	// 进程指标（2s 对账周期采集，/proc 或 GetProcessTimes 差分）
 	lastCpuTime   float64
@@ -154,12 +153,12 @@ func (w *worker) run() {
 func (w *worker) handle(c workerCmd) bool {
 	switch c.kind {
 	case cmdStart:
-		w.doStart(true)
+		w.doStart()
 	case cmdStop:
 		w.doStop("手动停止")
 	case cmdRestart:
 		w.doStop("手动重启")
-		w.doStart(true)
+		w.doStart()
 	case cmdUpdateDef:
 		if c.def != nil {
 			w.updateDef(*c.def)
@@ -186,9 +185,8 @@ func (w *worker) updateDef(def store.Service) {
 	w.probe = health.New(w.pol.HealthType)
 }
 
-// doStart 启动路径：→ waiting（依赖门控）→ tryLaunch。
-// resetFuse=true 清零熔断计数（failed 人工"重置并启动"语义）。
-func (w *worker) doStart(resetFuse bool) {
+// doStart 启动路径：→ waiting（依赖门控）→ tryLaunch。启动时清零熔断计数。
+func (w *worker) doStart() {
 	w.mu.Lock()
 	// enabled=false 的服务不得被拉起：指纹包含 enabled，用户取消纳管会触发
 	// Apply 的重启路径，若无此门控就会把刚被禁用的服务重新启动起来。
@@ -196,11 +194,9 @@ func (w *worker) doStart(resetFuse bool) {
 		w.mu.Unlock()
 		return
 	}
-	if resetFuse {
-		w.windowFails = 0
-		w.row.RestartFailures = 0
-		w.row.ConsecutiveFailures = 0
-	}
+	w.windowFails = 0
+	w.row.RestartFailures = 0
+	w.row.ConsecutiveFailures = 0
 	active := w.st == StateRunning || w.st == StateDegraded || w.st == StateStarting ||
 		w.st == StateStopping
 	w.mu.Unlock()
@@ -316,11 +312,10 @@ func (w *worker) stopDoneCh() chan struct{} {
 	return w.stopDone
 }
 
-// onExit 进程事实 → 监管裁决（九态折叠核心）。
+// onExit 进程事实 → 监管裁决（八态折叠核心）。
 func (w *worker) onExit(ev runtime.UnitExit) {
 	w.mu.Lock()
 	st := w.st
-	pending := w.pendingRestart
 	w.pid = 0
 	w.row.Pid = 0
 	w.lastExitCode = ev.ExitCode
@@ -361,13 +356,6 @@ func (w *worker) onExit(ev runtime.UnitExit) {
 		}
 		w.failAttempt(reason)
 	case StateRunning, StateDegraded:
-		if pending {
-			w.mu.Lock()
-			w.pendingRestart = false
-			w.mu.Unlock()
-			w.scheduleBackoff("degraded 超时重启")
-			return
-		}
 		if ev.ExitCode == 0 {
 			// 正常退出（任务完成语义）：不重启。
 			w.transition(StateStopping, "info", "stop", "正常退出（exit 0），不重启")
@@ -521,10 +509,7 @@ func (w *worker) reconcile() {
 		}
 	case StateDegraded:
 		if now.Sub(w.degradedSince) > time.Duration(w.pol.DegradedRestartSec)*time.Second {
-			// degraded 超时重启：必须由这里直接调度，不能依赖 onExit 的
-			// pendingRestart 分支——doStop 是同步的，退出事件到达时状态已是
-			// Stopping/Stopped，onExit 只会走"仅记账"分支，pending 判定永不成立
-			//（该特性原先因此从未生效，服务会永久停在 stopped）。
+			// degraded 超时重启由这里直接执行：先停止进程，再按退避重新启动。
 			w.mu.Unlock()
 			w.eng.event("warn", "restart", w.id, w.defName(),
 				fmt.Sprintf("degraded 持续超 %ds，按策略重启", w.pol.DegradedRestartSec))

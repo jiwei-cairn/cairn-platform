@@ -58,7 +58,6 @@ func Router(s *api.Server) http.Handler {
 		r.Post("/services", s.SaveService)
 		// 安装制入口：manifest 说明文档安装（预检 + 落盘 + 建档）+ 资源上传 + 说明卡导出。
 		r.Post("/services/install", s.InstallService)
-		r.Post("/services/install/precheck", s.InstallPrecheck)
 		r.Post("/services/upload", s.UploadFiles)
 		r.Get("/services/{id}/manifest", s.ExportManifest)
 		r.Delete("/services/{id}", s.DeleteService)
@@ -67,10 +66,9 @@ func Router(s *api.Server) http.Handler {
 		r.Post("/services/{id}/restart", s.RestartService)
 		r.Get("/services/{id}/stats", s.ServiceStats)
 
-		// 配置文件五动作：读/存(dryRun)/校验/生效/历史 + 恢复最后正常配置（P1-2）。
+		// 配置文件：读 / 保存（先校验）/ 生效（重启）/ 历史快照 / 恢复最后正常配置。
 		r.Get("/services/{id}/configfile", s.GetConfigfile)
 		r.Put("/services/{id}/configfile", s.PutConfigfile)
-		r.Post("/services/{id}/configfile/validate", s.ValidateConfigfile)
 		r.Post("/services/{id}/configfile/apply", s.ApplyConfigfile)
 		r.Post("/services/{id}/configfile/restore", s.RestoreConfigfile)
 		r.Get("/services/{id}/configfile/history", s.ConfigfileHistory)

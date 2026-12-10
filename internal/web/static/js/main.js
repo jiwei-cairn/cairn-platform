@@ -37,7 +37,6 @@ function renderVersionBadge() {
 function onVisibilityChange() {
   if (document.hidden) {
     dashboardStopPolling();
-    updateStopPolling();
     logVisibility(true);
   } else {
     /* 恢复可见立即刷一次再续轮询 */

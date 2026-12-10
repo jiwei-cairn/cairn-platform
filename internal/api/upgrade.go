@@ -82,12 +82,10 @@ type upgradeTask struct {
 
 // taskManager 全局串行任务管理器。
 type taskManager struct {
-	mu     sync.Mutex
-	tasks  map[string]*upgradeTask
-	order  []string // 插入顺序（用于按序淘汰）
-	ch     chan *upgradeTask
-	wg     sync.WaitGroup
-	closed bool
+	mu    sync.Mutex
+	tasks map[string]*upgradeTask
+	order []string // 插入顺序（用于按序淘汰）
+	ch    chan *upgradeTask
 
 	// onFinish 任务到达终态后的回调（升级台账落库，M2-8）。
 	// 由 Server.New 装配；worker 收尾时以任务快照调用，失败不影响任务状态。
@@ -100,7 +98,6 @@ func newTaskManager() *taskManager {
 		tasks: make(map[string]*upgradeTask),
 		ch:    make(chan *upgradeTask, 64),
 	}
-	m.wg.Add(1)
 	go m.worker()
 	return m
 }
@@ -111,7 +108,6 @@ func newTaskManager() *taskManager {
 // 保证「同一时刻只有一个部署流水线在动文件」，避免超时任务与后续任务并发
 // 操作同一服务目录（原实现只停止等待，goroutine 继续解包/改名）。
 func (m *taskManager) worker() {
-	defer m.wg.Done()
 	for t := range m.ch {
 		ctx, cancel := context.WithTimeout(context.Background(), taskTimeout)
 		done := make(chan error, 1)

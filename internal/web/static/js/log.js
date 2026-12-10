@@ -109,7 +109,6 @@ function openLogStream() {
   state.log.serviceFilter = svc;
   state.log.lines = [];
   state.log.pendingCount = 0;
-  state.log.truncated = false;
   state.log.cursor = '';
   logView.rendered = 0;
   setLogLed('off');
@@ -251,7 +250,7 @@ function ingestLogLines(rows) {
   let removed = 0;
   for (const r of rows) {
     lines.push(r);
-    if (lines.length > logBufferMax()) { lines.shift(); removed++; state.log.truncated = true; }
+    if (lines.length > logBufferMax()) { lines.shift(); removed++; }
   }
   if (removed) { logView.rendered = Math.max(0, logView.rendered - removed); state.log.needRebuild = true; }
   if (state.log.paused) {
@@ -340,7 +339,6 @@ function confirmClearLogs() {
       if (!ok) return;
       state.log.lines = [];
       state.log.pendingCount = 0;
-      state.log.truncated = false;
       logView.rendered = 0;
       updatePauseBadge();
       refilterLogs();

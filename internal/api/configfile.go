@@ -39,7 +39,6 @@ const maxConfigBytes = 1 << 20 // 1MB
 // configFileView GET /api/services/{id}/configfile 响应。
 type configFileView struct {
 	Path        string `json:"path"`     // 相对服务根的路径（config/app.conf）
-	AbsPath     string `json:"absPath"`  // 实际读取位置（排障用）
 	Location    string `json:"location"` // data | product
 	Content     string `json:"content"`  // 文件内容
 	SizeBytes   int64  `json:"sizeBytes"`
@@ -175,7 +174,7 @@ func (s *Server) GetConfigfile(w http.ResponseWriter, r *http.Request) {
 	}
 	pol := parseConfigFile(def.ConfigFile)
 	ok(w, configFileView{
-		Path: rel, AbsPath: abs, Location: loc,
+		Path: rel, Location: loc,
 		Content: string(raw), SizeBytes: st.Size(),
 		ModifiedAt:  st.ModTime().UnixMilli(),
 		Editable:    isTextContent(raw),
@@ -187,7 +186,6 @@ func (s *Server) GetConfigfile(w http.ResponseWriter, r *http.Request) {
 type putConfigfileReq struct {
 	Content    string `json:"content"`
 	ModifiedAt int64  `json:"modifiedAt"` // 客户端读到的 mtime（冲突检测；0 = 不检查）
-	DryRun     bool   `json:"dryRun"`     // 只校验不落盘
 }
 
 // PutConfigfile PUT /api/services/{id}/configfile：保存（备份 + 原子写）。
@@ -228,16 +226,8 @@ func (s *Server) PutConfigfile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 安装包声明了 validateCmd 时先跑。保存失败则不落盘、不重启。
-	// 未声明时直接写入。dryRun 只回传结果，不改文件。
+	// 未声明时直接写入。
 	out, vErr := s.validateConfigContent(def, req.Content)
-	if req.DryRun {
-		if vErr != nil {
-			ok(w, map[string]any{"ok": false, "output": out})
-			return
-		}
-		ok(w, map[string]any{"ok": true, "output": out})
-		return
-	}
 	if vErr != nil {
 		detail := strings.TrimSpace(out)
 		if detail == "" {
@@ -335,25 +325,6 @@ func (s *Server) RestoreConfigfile(w http.ResponseWriter, r *http.Request) {
 		"path": rel, "sizeBytes": st.Size(),
 		"modifiedAt": st.ModTime().UnixMilli(),
 	})
-}
-
-// ValidateConfigfile POST /api/services/{id}/configfile/validate：dryRun 校验。
-func (s *Server) ValidateConfigfile(w http.ResponseWriter, r *http.Request) {
-	def, okDef := s.loadServiceForConfig(w, r)
-	if !okDef {
-		return
-	}
-	var req putConfigfileReq
-	if err := jsonDecodeBody(r, &req); err != nil {
-		fail(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
-		return
-	}
-	out, err := s.validateConfigContent(def, req.Content)
-	if err != nil {
-		ok(w, map[string]any{"ok": false, "output": out})
-		return
-	}
-	ok(w, map[string]any{"ok": true, "output": out})
 }
 
 // ApplyConfigfile POST /api/services/{id}/configfile/apply：让已保存的配置生效。

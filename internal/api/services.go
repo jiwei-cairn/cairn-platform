@@ -26,26 +26,25 @@ import (
 // serviceRow 是 GET /api/services 与 GET /api/dashboard 的聚合行：
 // 定义和运行态一次返回。
 type serviceRow struct {
-	ID             int               `json:"id"`
-	Name           string            `json:"name"`
-	Summary        string            `json:"summary"`
-	ServiceType    string            `json:"serviceType"`
-	WebUrl         string            `json:"webUrl"`
-	ExePath        string            `json:"exePath"`
-	Args           []string          `json:"args"`
-	WorkDir        string            `json:"workDir"`
-	Env            map[string]string `json:"env"`
-	Enabled        bool              `json:"enabled"`
-	AutoStart      bool              `json:"autoStart"`
-	Priority       int               `json:"priority"`
-	DependsOn      []int             `json:"dependsOn"`
-	DependsOnNames []string          `json:"dependsOnNames"`
-	RestartPolicy  json.RawMessage   `json:"restartPolicy"`
-	HealthCheck    json.RawMessage   `json:"healthCheck"`
-	ConfigFile     json.RawMessage   `json:"configFile"`
-	LogPolicy      json.RawMessage   `json:"logPolicy"`
-	Version        string            `json:"version"`
-	Runtime        RunState          `json:"runtime"`
+	ID            int               `json:"id"`
+	Name          string            `json:"name"`
+	Summary       string            `json:"summary"`
+	ServiceType   string            `json:"serviceType"`
+	WebUrl        string            `json:"webUrl"`
+	ExePath       string            `json:"exePath"`
+	Args          []string          `json:"args"`
+	WorkDir       string            `json:"workDir"`
+	Env           map[string]string `json:"env"`
+	Enabled       bool              `json:"enabled"`
+	AutoStart     bool              `json:"autoStart"`
+	Priority      int               `json:"priority"`
+	DependsOn     []int             `json:"dependsOn"`
+	RestartPolicy json.RawMessage   `json:"restartPolicy"`
+	HealthCheck   json.RawMessage   `json:"healthCheck"`
+	ConfigFile    json.RawMessage   `json:"configFile"`
+	LogPolicy     json.RawMessage   `json:"logPolicy"`
+	Version       string            `json:"version"`
+	Runtime       RunState          `json:"runtime"`
 }
 
 func (s *Server) serviceRows() []serviceRow {
@@ -58,19 +57,14 @@ func (s *Server) serviceRows() []serviceRow {
 	if s.Supervisor != nil {
 		states = s.Supervisor.States()
 	}
-	names := make(map[int]string, len(defs))
-	for _, d := range defs {
-		names[d.ID] = d.Name
-	}
-
 	rows := make([]serviceRow, 0, len(defs))
 	for _, d := range defs {
-		rows = append(rows, buildServiceRow(d, states, names))
+		rows = append(rows, buildServiceRow(d, states))
 	}
 	return rows
 }
 
-func buildServiceRow(d store.Service, states map[int]RunState, names map[int]string) serviceRow {
+func buildServiceRow(d store.Service, states map[int]RunState) serviceRow {
 	row := serviceRow{
 		ID: d.ID, Name: d.Name, Summary: d.Summary, ServiceType: d.ServiceType, WebUrl: d.WebUrl,
 		ExePath: d.ExePath, WorkDir: d.WorkDir, Enabled: d.Enabled, AutoStart: d.AutoStart,
@@ -83,13 +77,6 @@ func buildServiceRow(d store.Service, states map[int]RunState, names map[int]str
 	_ = json.Unmarshal(d.Env, &row.Env)
 	if len(d.DependsOn) > 0 {
 		_ = json.Unmarshal(d.DependsOn, &row.DependsOn)
-	}
-	for _, dep := range row.DependsOn {
-		if n, ok := names[dep]; ok {
-			row.DependsOnNames = append(row.DependsOnNames, n)
-		} else {
-			row.DependsOnNames = append(row.DependsOnNames, fmt.Sprintf("#%d", dep))
-		}
 	}
 	row.RestartPolicy = json.RawMessage(d.RestartPolicy)
 	row.HealthCheck = json.RawMessage(d.HealthCheck)

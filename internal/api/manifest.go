@@ -87,9 +87,8 @@ type installOverrides struct {
 
 // installRequest POST /api/services/install 请求体。
 type installRequest struct {
-	Manifest     ServiceManifest  `json:"manifest"`
-	Overrides    installOverrides `json:"overrides"`
-	PrecheckOnly bool             `json:"precheckOnly"`
+	Manifest  ServiceManifest  `json:"manifest"`
+	Overrides installOverrides `json:"overrides"`
 	// Source 来源信封：market（市场/包安装）| manual（平台表单创建）。
 	// 台账与导出说明卡时呈现来源。
 	Source string `json:"source"`
@@ -318,17 +317,6 @@ func (s *Server) precheckArgPaths(m ServiceManifest, ov installOverrides) []inst
 	return issues
 }
 
-// InstallPrecheck POST /api/services/install：仅预检，返回问题清单与可安装结论。
-func (s *Server) InstallPrecheck(w http.ResponseWriter, r *http.Request) {
-	var req installRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		fail(w, http.StatusBadRequest, "JSON 解析失败: "+err.Error())
-		return
-	}
-	issues, installable := s.precheck(req.Manifest, req.Overrides)
-	ok(w, map[string]any{"issues": issues, "installable": installable})
-}
-
 // InstallService POST /api/services/install：预检 → 落盘 → 建定义与版本台账。
 func (s *Server) InstallService(w http.ResponseWriter, r *http.Request) {
 	var req installRequest
@@ -353,10 +341,6 @@ func (s *Server) InstallService(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	issues, installable := s.precheck(m, req.Overrides)
-	if req.PrecheckOnly {
-		ok(w, map[string]any{"issues": issues, "installable": installable})
-		return
-	}
 	if !installable {
 		writeJSON(w, http.StatusConflict, map[string]any{"code": http.StatusConflict,
 			"msg": "安装预检未通过", "issues": issues})

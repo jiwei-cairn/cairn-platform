@@ -144,7 +144,6 @@ async function loadSettingsPage() {
   setHtml('set-state', loadingState('加载设置中…'));
   el('set-cards').classList.add('d-none');
   el('set-save').disabled = true;
-  state.settingsLoading = true;
   try {
     state.settings = await apiGet('/settings');
     state.settingsError = null;
@@ -159,7 +158,6 @@ async function loadSettingsPage() {
     setHtml('set-state', errorState('无法读取平台设置：' + e.message, 'retryLoadSettings()'));
     el('set-save').disabled = true;
   }
-  state.settingsLoading = false;
 }
 function retryLoadSettings() { loadSettingsPage(); }
 

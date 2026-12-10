@@ -207,7 +207,7 @@ type Collect struct {
 }
 
 // Issue 是一条可定位到表单字段的配置问题。
-// Field 使用 tftp.server 式路径，前端据 mapIssues 高亮对应输入框。
+// Field 使用 ota.serverUrl 式的路径，前端据此高亮对应输入框。
 type Issue struct {
 	Field   string `json:"field"`
 	Message string `json:"message"`

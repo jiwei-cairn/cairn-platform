@@ -46,7 +46,7 @@ type Service struct {
 type ServiceRuntime struct {
 	ID                  uint      `gorm:"primaryKey" json:"-"`
 	ServiceID           int       `gorm:"uniqueIndex;not null" json:"serviceId"`
-	State               string    `json:"state"` // 对齐架构 §3.1 状态机九态
+	State               string    `json:"state"` // 对齐架构 §3.1 状态机八态
 	Pid                 int       `json:"pid"`
 	StartedAt           time.Time `json:"startedAt"`
 	RestartTotal        int       `json:"restartTotal"` // 持久累计（平台重启不丢台账）

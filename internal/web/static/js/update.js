@@ -11,10 +11,6 @@ function updateStartPolling() {
   // USB/OTG 已裁撤（decisions.md A2）：无轮询任务。
   if (state.update.taskActive && state.update.taskId) startTaskPolling();
 }
-function updateStopPolling() {
-  /* 无区块专属轮询需停：USB/OTG 已裁撤；升级任务轮询按「后台继续」语义
-     跨区块持续（decisions.md D10），由任务终态自行收尾。 */
-}
 function upgradeLocked() { return !!state.update.taskActive; }
 
 async function loadUpdateAll() {
@@ -22,7 +18,7 @@ async function loadUpdateAll() {
   try { await loadServices(true); } catch (e) { /* services 错误态由卡片列表呈现 */ }
   renderServiceCards();
   loadUpgradeRecords();
-  renderTftpBanner();
+  renderUpgradeSourceBanner();
 }
 function retryLoadUpdate() { loadUpdateAll(); }
 
@@ -31,10 +27,10 @@ function renderRecordsLoading() {
   setHtml('up-records-tbody', '');
 }
 
-/* ── OTA 源状态卡 ── */
-function renderTftpBanner() {
+/* ── 远程服务器状态卡 ── */
+function renderUpgradeSourceBanner() {
   const ota = (state.settings && state.settings.ota) || {};
-  const b = el('up-tftp-banner');
+  const b = el('up-upgrade-source-banner');
   if (!ota.serverUrl) {
     b.innerHTML = '<i class="bi bi-hdd-network me-2" style="color:var(--warning)"></i>尚未配置远程升级服务器，OTA 不可用（仍可通过本地包升级）。' +
       '<button class="btn btn-sm btn-outline-secondary py-0 ms-2" onclick="switchSection(\'settings\')">去设置</button>';
@@ -64,7 +60,7 @@ async function checkUpdates() {
     state.update.available = {}; /* name → 条目 */
     (r.services || []).forEach(it => { if (it.hasUpdate) state.update.available[it.name] = it; });
     renderServiceCards();
-    renderTftpBanner();
+    renderUpgradeSourceBanner();
     const n = Object.keys(state.update.available).length;
     let msg;
     if (r.reason === 'no_account') msg = '还没填写 Hub 用户名和口令，显示内置清单';
@@ -77,7 +73,7 @@ async function checkUpdates() {
   }
   state.update.checking = false;
   btnIdle(btn);
-  renderTftpBanner();
+  renderUpgradeSourceBanner();
 }
 
 /* ── 单服务 OTA 升级（L1 确认，apply by name） ── */
@@ -106,7 +102,7 @@ async function startUpgrade(body) {
     renderTaskBanner();
     renderServiceCards();
     loadUpgradeRecords();
-    renderTftpBanner();
+    renderUpgradeSourceBanner();
   } catch (e) {
     showToast('danger', '升级受理失败：' + e.message);
   }
@@ -188,7 +184,7 @@ function finalizeUpgrade(raw, t) {
 /* ── 全局任务横幅（后台化观察入口） ── */
 function renderTaskBanner(t) {
   const b = el('up-task-banner');
-  if (!state.update.taskActive) { b.classList.add('d-none'); renderServiceCards(); renderTftpBanner(); return; }
+  if (!state.update.taskActive) { b.classList.add('d-none'); renderServiceCards(); renderUpgradeSourceBanner(); return; }
   t = t || state.update.taskSnapshot;
   const phaseLabel = t && t.phase ? (((t.phases || []).find(p => p.key === t.phase) || {}).label || t.phase) : '准备中';
   const name = (t && t.serviceName) || '服务';

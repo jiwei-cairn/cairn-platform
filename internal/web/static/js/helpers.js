@@ -72,12 +72,6 @@ function downloadBlob(blob, filename) {
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
 }
-function downloadText(text, filename) { downloadBlob(new Blob([text], { type: 'text/plain;charset=utf-8' }), filename); }
-
-/* ── 三态占位（加载 / 空白 / 错误） ── */
-function loadingState(text) {
-  return '<div class="empty-state"><div class="spinner-border spinner-border-sm me-2" style="color:var(--primary)"></div>' + escapeHtml(text || '加载中…') + '</div>';
-}
 function emptyState(icon, text, extra) {
   return '<div class="empty-state"><i class="bi ' + icon + '"></i><div>' + text + '</div>' + (extra || '') + '</div>';
 }
@@ -129,8 +123,8 @@ function switchSection(key, opts) {
   document.querySelectorAll('.sidebar-item').forEach(i => i.classList.remove('active'));
   el('nav-' + key).classList.add('active');
   if (['dash', 'service'].includes(key)) dashboardStartPolling(); else dashboardStopPolling();
-  if (key === 'service') { renderServiceCards(); updateStartPolling(); } else updateStopPolling();
-  if (key === 'market') marketEnter(); else marketLeave();
+  if (key === 'service') { renderServiceCards(); updateStartPolling(); }
+  if (key === 'market') marketEnter();
   if (key === 'log') logCenterEnter(); else logCenterLeave();
   if (key === 'settings') settingsEnter(); else settingsLeave();
 }
