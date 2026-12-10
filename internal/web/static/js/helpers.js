@@ -72,6 +72,9 @@ function downloadBlob(blob, filename) {
   document.body.appendChild(a); a.click(); a.remove();
   URL.revokeObjectURL(url);
 }
+function loadingState(text) {
+  return '<div class="empty-state"><div class="spinner-border spinner-border-sm me-2" style="color:var(--primary)"></div>' + escapeHtml(text || '加载中…') + '</div>';
+}
 function emptyState(icon, text, extra) {
   return '<div class="empty-state"><i class="bi ' + icon + '"></i><div>' + text + '</div>' + (extra || '') + '</div>';
 }

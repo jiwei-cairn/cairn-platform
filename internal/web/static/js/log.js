@@ -80,6 +80,278 @@ function fillServiceSelect(id, current) {
 }
 function fillLogServiceSelect() { fillServiceSelect('log-service', el('log-service').value); }
 function fillLeServiceSelect() { fillServiceSelect('le-service', state.log.serviceFilter); }
+function onLogServiceChange() {
+  if (state.log.source === 'event') loadEvents();
+  else openLogStream();
+}
+function onLogLevelChange() {
+  if (state.log.source === 'event') {
+    state.log.eventLevel = val('log-level');
+    loadEvents();
+  } else {
+    state.log.outputLevel = val('log-level');
+    refilterLogs();
+  }
+}
+const onLogKeywordInput = debounce(() => {
+  if (state.log.source === 'event') renderEvents();
+  else refilterLogs();
+}, 200);
+
+/* ── 连接（快照 + SSE 实时流） ── */
+function closeLogStreamConn() {
+  if (state.log.es) { try { state.log.es.close(); } catch (e) { } state.log.es = null; }
+  clearTimeout(logFlushTimer); logFlushTimer = null;
+  clearTimeout(logReconnectTimer); logReconnectTimer = null;
+  clearInterval(logWatchdog); logWatchdog = null;
+}
+function openLogStream() {
+  closeLogStreamConn();
+  const seq = ++logStreamSeq; // 本次打开代际：旧 .then 回调据此失效
+  const svc = el('log-service').value;
+  state.log.serviceFilter = svc;
+  state.log.lines = [];
+  state.log.pendingCount = 0;
+  state.log.cursor = '';
+  logView.rendered = 0;
+  setLogLed('off');
+  setText('log-conn-text', '连接中…');
+  el('log-console').textContent = '连接中…';
+  updatePauseBadge();
+  updateLogBufferInfo();
+  const query = '/logs?service=' + encodeURIComponent(svc) + '&limit=200';
+  apiGetWithHeaders(query).then(res => {
+    if (seq !== logStreamSeq) return; // 已切换到新流/已离开区块，丢弃过期快照
+    handleLogSnapshot(res.data || []);
+    /* 续接点由服务端给出（每个日志源最后一行的序号）：实时流从它之后开始补，
+       同一毫秒内的后续行不会漏，快照里已有的行也不会重复。 */
+    state.log.cursor = (res.headers && res.headers.get('X-Log-Cursor')) || '';
+    startLogStream(svc);
+  }).catch(() => {
+    if (seq !== logStreamSeq) return;
+    /* 快照失败也尝试拉起流（重连横幅由流错误路径接管） */
+    startLogStream(svc);
+    onStreamError();
+  });
+}
+function startLogStream(svc) {
+  // 空 svc 是合并日志，platform 仅取平台日志，数字 ID 仅取相应服务日志。
+  // cursor 是服务端给出的快照续接点，首次连接只补快照之后的行。
+  const cursor = state.log.cursor ? '&cursor=' + encodeURIComponent(state.log.cursor) : '';
+  const es = new EventSource('/api/logs/stream?service=' + encodeURIComponent(svc) + cursor);
+  state.log.es = es;
+  state.log.lastEventAt = Date.now();
+  es.onopen = () => { setLogConnected(); };
+  es.onmessage = ev => {
+    state.log.lastEventAt = Date.now();
+    if (!ev.data || ev.data === '__heartbeat') return; /* 心跳不渲染 */
+    try { ingestLogLines([JSON.parse(ev.data)]); } catch (e) { /* 非 JSON 忽略 */ }
+  };
+  es.onerror = () => { if (es.readyState === 2) onStreamError(); };
+  /* 40s 心跳超时自检（防半开连接） */
+  logWatchdog = setInterval(() => {
+    if (Date.now() - state.log.lastEventAt > 40000) {
+      try { es.close(); } catch (e) { }
+      onStreamError();
+    }
+  }, 5000);
+}
+function handleLogSnapshot(rows) {
+  state.log.lines = rows.slice(-logBufferMax());
+  logView.rendered = 0;
+  state.log.needRebuild = false;
+  if (state.log.reconnectAttempts > 0) {
+    setConnBanner('ok', '<i class="bi bi-check-circle-fill me-1"></i>已恢复连接');
+    setTimeout(() => { if (el('log-conn-banner').classList.contains('is-ok')) el('log-conn-banner').classList.add('d-none'); }, 2000);
+  }
+  state.log.reconnectAttempts = 0;
+  setLogConnected();
+  refilterLogs();
+  logScrollBottom();
+}
+function setLogConnected() {
+  state.log.connected = true;
+  setLogLed('on');
+  setText('log-conn-text', '实时');
+}
+
+/* ── 断线重连（交互说明 5.3） ── */
+function onStreamError() {
+  if (currentSection !== 'log') return;
+  state.log.connected = false;
+  state.log.reconnectAttempts++;
+  const n = state.log.reconnectAttempts;
+  appendLogSeparator('连接断开 ' + fmtClock(Date.now()));
+  setLogLed('warn');
+  setText('log-conn-text', '重连中');
+  if (n >= 5) {
+    setConnBanner('err', '<i class="bi bi-wifi-off me-1"></i>无法连接日志服务，请检查平台状态 <button class="btn btn-sm btn-outline-secondary py-0 ms-2" onclick="retryLogConnect()"><i class="bi bi-arrow-clockwise me-1"></i>手动重试</button>');
+    return;
+  }
+  setConnBanner('warn', '<i class="bi bi-wifi-off me-1"></i>日志连接已断开，正在重连…（第 ' + n + ' 次）');
+  clearTimeout(logReconnectTimer);
+  logReconnectTimer = setTimeout(() => openLogStream(), LOG_BACKOFF[Math.min(n - 1, LOG_BACKOFF.length - 1)]);
+}
+function retryLogConnect() {
+  state.log.reconnectAttempts = 0;
+  clearTimeout(logReconnectTimer);
+  openLogStream();
+}
+function setConnBanner(kind, html) {
+  const b = el('log-conn-banner');
+  b.className = 'log-conn-banner mt-3 is-' + kind;
+  b.innerHTML = html;
+  b.classList.remove('d-none');
+  b.setAttribute('role', kind === 'err' ? 'alert' : 'status');
+}
+function setLogLed(kind) {
+  const led = el('log-conn-led');
+  const cls = { on: 'led led-on', off: 'led led-off', warn: 'led led-warn', err: 'led led-err' }[kind] || 'led led-off';
+  led.className = cls;
+}
+
+/* ── 行渲染 / 过滤 ── */
+function logLineHtml(l, opts) {
+  if (l.sep) return '<span class="log-sep">── ' + escapeHtml(l.text) + ' ──</span>\n';
+  const ts = l.ts ? fmtClock(l.ts) : '--:--:--';
+  const lvl = (l.level || 'INFO').toUpperCase();
+  const lvlCls = (LOG_LEVEL_META[lvl] || {}).cls || '';
+  let msg = escapeHtml(l.msg || '');
+  const kw = opts && opts.keyword;
+  if (kw) {
+    const escKw = escapeHtml(kw).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (escKw) msg = msg.replace(new RegExp(escKw, 'gi'), m => '<mark class="log-hit">' + m + '</mark>');
+  }
+  const svcPart = (opts && opts.omitService) ? '' : ' <span class="log-svc">[' + escapeHtml(l.service || '') + ']</span>';
+  return '<span class="log-ts">' + ts + '</span> <span class="' + lvlCls + '">' + lvl + '</span>' + svcPart + ' ' + msg + '\n';
+}
+function matchesLogFilter(l, kw, lvl) {
+  if (l.sep) return true;
+  if (lvl && (l.level || '').toUpperCase() !== lvl) return false;
+  if (kw && !((l.msg + ' ' + l.service + ' ' + (l.level || '')).toLowerCase().includes(kw.toLowerCase()))) return false;
+  return true;
+}
+function refilterLogs() {
+  const c = el('log-console');
+  const kw = state.log.keyword = val('log-keyword');
+  const lvl = state.log.levelFilter = val('log-level');
+  const omit = !!state.log.serviceFilter;
+  const visible = state.log.lines.filter(l => matchesLogFilter(l, kw, lvl));
+  if (!visible.length) {
+    if (!state.log.lines.length) c.textContent = state.log.connected ? '等待日志…' : '连接中…';
+    else c.textContent = '无匹配 “' + kw + '” 的日志行（缓冲 ' + state.log.lines.length + ' 行）';
+  } else {
+    c.innerHTML = visible.map(l => logLineHtml(l, { keyword: kw, omitService: omit })).join('');
+  }
+  logView.rendered = state.log.lines.length;
+  updateLogBufferInfo();
+}
+function ingestLogLines(rows) {
+  if (!rows || !rows.length) return;
+  const lines = state.log.lines;
+  let removed = 0;
+  for (const r of rows) {
+    lines.push(r);
+    if (lines.length > logBufferMax()) { lines.shift(); removed++; }
+  }
+  if (removed) { logView.rendered = Math.max(0, logView.rendered - removed); state.log.needRebuild = true; }
+  if (state.log.paused) {
+    state.log.pendingCount += rows.length;
+    updatePauseBadge();
+    updateLogBufferInfo();
+    return;
+  }
+  if (logFlushTimer) return;
+  logFlushTimer = setTimeout(() => {
+    logFlushTimer = null;
+    if (state.log.needRebuild) { state.log.needRebuild = false; refilterLogs(); logScrollBottomMaybe(); }
+    else flushLogAppend();
+  }, 180);
+}
+function flushLogAppend() {
+  const c = el('log-console');
+  const lines = state.log.lines;
+  if (logView.rendered === 0) c.innerHTML = '';
+  if (logView.rendered >= lines.length) { updateLogBufferInfo(); return; }
+  const near = consoleNearBottom();
+  const kw = state.log.keyword;
+  const lvl = state.log.levelFilter;
+  const omit = !!state.log.serviceFilter;
+  let html = '';
+  // 实时追加也必须过级别/关键字过滤（此前新行绕过过滤直接显示，行为不一致）。
+  for (let i = logView.rendered; i < lines.length; i++) {
+    if (!matchesLogFilter(lines[i], kw, lvl)) continue;
+    html += logLineHtml(lines[i], { keyword: kw, omitService: omit });
+  }
+  c.insertAdjacentHTML('beforeend', html);
+  logView.rendered = lines.length;
+  updateLogBufferInfo();
+  if (near) c.scrollTop = c.scrollHeight;
+  else showLogJump(true);
+}
+function appendLogSeparator(text) {
+  state.log.lines.push({ sep: true, text });
+  if (!state.log.paused && logFlushTimer === null) {
+    const c = el('log-console');
+    c.insertAdjacentHTML('beforeend', logLineHtml({ sep: true, text }, {}));
+    logView.rendered = state.log.lines.length;
+  }
+}
+function consoleNearBottom() {
+  const c = el('log-console');
+  return c.scrollHeight - c.scrollTop - c.clientHeight < 40;
+}
+function onLogScroll() { showLogJump(!consoleNearBottom()); }
+function showLogJump(show) { el('log-jump').classList.toggle('d-none', !show); }
+function logScrollBottom() { const c = el('log-console'); c.scrollTop = c.scrollHeight; showLogJump(false); }
+function logScrollBottomMaybe() { const c = el('log-console'); if (consoleNearBottom()) { c.scrollTop = c.scrollHeight; } }
+function logJumpBottom() { logScrollBottom(); }
+
+function updateLogBufferInfo() {
+  const n = state.log.lines.length;
+  setText('log-buffer-info', '缓冲 ' + n + (n >= logBufferMax() ? '+（已截断）' : '') + ' 行 / ' + logBufferMax());
+}
+
+/* ── 暂停 / 清屏 ── */
+function toggleLogPause() {
+  state.log.paused = !state.log.paused;
+  const btn = el('log-pause');
+  if (state.log.paused) {
+    btn.innerHTML = '<i class="bi bi-play-fill me-1"></i>继续';
+    el('log-paused-tip').classList.remove('d-none');
+  } else {
+    btn.innerHTML = '<i class="bi bi-pause-fill me-1"></i>暂停';
+    el('log-paused-tip').classList.add('d-none');
+    state.log.pendingCount = 0;
+    updatePauseBadge();
+    refilterLogs();
+    logScrollBottom();
+  }
+  updatePauseBadge();
+}
+function updatePauseBadge() {
+  const badge = el('log-pending-badge');
+  const n = state.log.pendingCount;
+  badge.textContent = '+' + n;
+  badge.classList.toggle('d-none', n === 0);
+}
+function confirmClearLogs() {
+  confirmDialog({ title: '清空日志缓冲', html: '清空当前面板缓冲？<span class="text-muted">不影响后端日志存储。</span>', level: 'L1', confirmText: '清屏' })
+    .then(ok => {
+      if (!ok) return;
+      state.log.lines = [];
+      state.log.pendingCount = 0;
+      logView.rendered = 0;
+      updatePauseBadge();
+      refilterLogs();
+    });
+}
+
+/* ── 导出 ── */
+function openLogExport() {
+  fillLeServiceSelect();
+  leModal.show();
+}
 function onLeRangeChange() {
   el('le-custom').classList.toggle('d-none', val('le-range') !== 'custom');
 }
